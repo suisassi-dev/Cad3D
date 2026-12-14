@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Sagoma">
+<meta name="theme-color" content="#f6f7f9">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Sagoma — CAD per iPad</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:rgba(255,255,255,.92); --line:#dde1e6; --ink:#1d232b; --mute:#6b7480;
+  --acc:#2f6fed; --acc2:#e8f0ff; --red:#d9483b; --ok:#1f9d55; --r:14px;
+  --sh:0 6px 24px rgba(20,30,50,.10), 0 1px 3px rgba(20,30,50,.08);
+  --safe-t:env(safe-area-inset-top); --safe-b:env(safe-area-inset-bottom); --safe-l:env(safe-area-inset-left); --safe-r:env(safe-area-inset-right);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:14px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+#app{position:fixed;inset:0}
+#view{position:absolute;inset:0}
+#view canvas{display:block;touch-action:none}
+#overlay{position:absolute;inset:0;pointer-events:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+input,select{font:inherit;color:inherit;-webkit-user-select:text;user-select:text}
+svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block}
+
+/* barra superiore */
+#top{position:absolute;top:calc(10px + var(--safe-t));left:calc(10px + var(--safe-l));right:calc(10px + var(--safe-r));display:flex;gap:8px;align-items:center;pointer-events:none}
+.pill{pointer-events:auto;display:flex;align-items:center;gap:2px;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:var(--r);box-shadow:var(--sh);padding:4px}
+.pill .b{height:40px;min-width:40px;padding:0 9px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.pill .b:active,.pill .b.on{background:var(--acc2);color:var(--acc)}
+.pill .b:disabled{opacity:.35}
+.brand{font-weight:700;letter-spacing:.2px;padding:0 10px 0 6px;display:flex;align-items:center;gap:7px}
+.brand i{width:20px;height:20px;border-radius:6px;background:linear-gradient(135deg,#2f6fed,#7aa5ff);display:inline-block}
+.sp{flex:1}
+.sep{width:1px;height:24px;background:var(--line);margin:0 3px}
+
+/* toolbar sinistra */
+#tools{position:absolute;left:calc(10px + var(--safe-l));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:2px;padding:5px;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:18px;box-shadow:var(--sh)}
+#tools .t{width:50px;height:50px;border-radius:13px;display:flex;align-items:center;justify-content:center;position:relative}
+#tools .t.on{background:var(--acc);color:#fff}
+#tools .t:not(.on):active{background:var(--acc2)}
+#tools .t small{position:absolute;bottom:2px;font-size:9px;opacity:.7}
+#tools hr{border:0;height:1px;background:var(--line);margin:4px 6px}
+
+/* pannello contestuale destro */
+#ctx{position:absolute;right:calc(10px + var(--safe-r));top:calc(66px + var(--safe-t));width:282px;max-height:calc(100% - 140px - var(--safe-t) - var(--safe-b));overflow:auto;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:18px;box-shadow:var(--sh);padding:12px;display:none;touch-action:pan-y}
+#ctx.show{display:block}
+#ctx h3{margin:2px 2px 10px;font-size:13px;font-weight:650;display:flex;align-items:center;gap:8px}
+#ctx h3 .x{margin-left:auto;opacity:.6}
+.sec{margin:10px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grid.g2{grid-template-columns:repeat(2,1fr)} .grid.g4{grid-template-columns:repeat(4,1fr)}
+.btn{min-height:44px;border-radius:11px;background:#fff;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11.5px;padding:4px}
+.btn svg.i{width:21px;height:21px}
+.btn.on{border-color:var(--acc);background:var(--acc2);color:var(--acc)}
+.btn.pri{background:var(--acc);color:#fff;border-color:var(--acc);font-size:14px;font-weight:600}
+.btn.dan{color:var(--red)}
+.btn:active{transform:scale(.97)}
+.row{display:flex;align-items:center;gap:8px;margin:6px 0}
+.row label{flex:1;color:var(--mute);font-size:12.5px}
+.num{width:104px;height:40px;border:1px solid var(--line);border-radius:10px;padding:0 10px;text-align:right;background:#fff}
+.seg{display:flex;background:#eef0f3;border-radius:11px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{flex:1;height:36px;border-radius:8px;font-size:12px;min-width:56px}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--acc);font-weight:600}
+.chk{display:flex;align-items:center;gap:8px;height:40px;font-size:13px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.sw{display:flex;gap:6px;flex-wrap:wrap}
+.sw button{width:30px;height:30px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+.sw button.on{box-shadow:0 0 0 2px var(--acc)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+
+/* outliner */
+#outl{position:absolute;right:calc(10px + var(--safe-r));bottom:calc(10px + var(--safe-b));width:260px;max-height:42%;overflow:auto;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:16px;box-shadow:var(--sh);padding:8px;display:none;touch-action:pan-y}
+#outl.show{display:block}
+.it{display:flex;align-items:center;gap:6px;height:38px;border-radius:9px;padding:0 6px;font-size:13px}
+.it.sel{background:var(--acc2);color:var(--acc)}
+.it .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it button{width:30px;height:30px;display:flex;align-items:center;justify-content:center;opacity:.6}
+.it svg.i{width:18px;height:18px}
+.it.hid .nm{opacity:.4}
+
+/* menu */
+.menu{position:absolute;min-width:240px;background:var(--panel);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:14px;box-shadow:var(--sh);padding:6px;display:none;z-index:20}
+.menu.show{display:block}
+.menu button{display:flex;width:100%;height:42px;align-items:center;gap:10px;padding:0 10px;border-radius:9px;font-size:14px}
+.menu button:active{background:var(--acc2)}
+.menu .h{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.6px;padding:8px 10px 4px}
+.menu hr{border:0;height:1px;background:var(--line);margin:4px}
+
+/* hint & toast */
+#hint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(12px + var(--safe-b));background:rgba(29,35,43,.82);color:#fff;padding:9px 14px;border-radius:12px;font-size:13px;max-width:62%;text-align:center;pointer-events:none;transition:opacity .3s}
+#toast{position:absolute;left:50%;top:calc(70px + var(--safe-t));transform:translateX(-50%) translateY(-10px);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;z-index:30;font-size:13.5px}
+#toast.show{opacity:1;transform:translateX(-50%)}
+#busy{position:absolute;inset:0;background:rgba(246,247,249,.5);display:none;align-items:center;justify-content:center;z-index:40;font-weight:600}
+#busy.show{display:flex}
+#dims{position:absolute;pointer-events:none;background:var(--acc);color:#fff;font-size:12px;font-weight:600;padding:3px 7px;border-radius:7px;display:none;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="view"></div>
+  <canvas id="overlay"></canvas>
+  <div id="dims"></div>
+
+  <div id="top">
+    <div class="pill"><button class="b brand" id="bMenu"><i></i>Sagoma<svg class="i" viewBox="0 0 24 24" style="width:16px"><path d="M6 9l6 6 6-6"/></svg></button></div>
+    <div class="pill">
+      <button class="b" id="bUndo" title="Annulla (tocco con 2 dita)"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+      <button class="b" id="bRedo" title="Ripeti (tocco con 3 dita)"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
+    </div>
+    <div class="sp"></div>
+    <div class="pill" id="planePill">
+      <span style="font-size:12px;color:var(--mute);padding:0 4px 0 8px">Piano</span>
+      <button class="b on" data-plane="ground">Terra</button>
+      <button class="b" data-plane="front">Fronte</button>
+      <button class="b" data-plane="side">Lato</button>
+    </div>
+    <div class="pill">
+      <button class="b" data-view="iso" title="Vista isometrica"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></button>
+      <button class="b" data-view="top">Su</button>
+      <button class="b" data-view="front">Fronte</button>
+      <button class="b" data-view="right">Lato</button>
+      <button class="b" id="bFit" title="Inquadra tutto"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="b" id="bOrtho" title="Ortogonale/Prospettiva"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/><path d="M5 12h14M12 5v14" opacity=".5"/></svg></button>
+    </div>
+    <div class="pill">
+      <button class="b" id="bOutl" title="Oggetti"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+      <button class="b" id="bSet" title="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg></button>
+    </div>
+  </div>
+
+  <div id="tools"></div>
+  <div id="ctx"></div>
+  <div id="outl"></div>
+  <div id="hint"></div>
+  <div id="toast"></div>
+  <div id="busy">Elaborazione…</div>
+
+  <div class="menu" id="mFile">
+    <div class="h">Progetto</div>
+    <button data-act="new">Nuovo progetto</button>
+    <button data-act="open">Apri progetto (.sagoma)…</button>
+    <button data-act="save">Salva progetto</button>
+    <hr><div class="h">Importa</div>
+    <button data-act="import">Importa SVG · PDF · OBJ · GLB · immagine…</button>
+    <hr><div class="h">Esporta (selezione o tutto)</div>
+    <button data-act="exp-stl">STL — stampa 3D</button>
+    <button data-act="exp-obj">OBJ + MTL</button>
+    <button data-act="exp-fbx">FBX — Blender / Maya</button>
+    <button data-act="exp-step">STEP — CAD (Fusion, Shapr3D…)</button>
+    <button data-act="exp-glb">GLB — web / AR</button>
+    <hr>
+    <button data-act="help">Gesti e scorciatoie</button>
+  </div>
+  <div class="menu" id="mSet"></div>
+  <input type="file" id="fileIn" style="display:none" accept=".svg,.pdf,.obj,.glb,.gltf,.png,.jpg,.jpeg,.sagoma,.json,image/svg+xml,application/pdf">
+</div>
+<script type="module" src="dist/app.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+</script>
+</body>
+</html>

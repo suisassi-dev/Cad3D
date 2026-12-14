@@ -1,0 +1,18 @@
+{
+  "name": "sagoma",
+  "version": "1.0.0",
+  "description": "CAD minimale per iPad (Apple Pencil + touch), offline",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "python3 -m http.server 8765"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "manifold-3d": "^4.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "three": "^0.187.0",
+    "three-bvh-csg": "^0.0.19"
+  },
+  "type": "module"
+}
