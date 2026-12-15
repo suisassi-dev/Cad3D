@@ -64,7 +64,20 @@ export class Viewport {
     this.dl.position.copy(this.target).add(new THREE.Vector3(300, 500, 250)); this.dl.target.position.copy(this.target);
     this.needs = true; this.onCamera?.();
   }
-  orbit(dx, dy) { this.sph.theta -= dx * 0.0075; this.sph.phi = THREE.MathUtils.clamp(this.sph.phi - dy * 0.0075, 0.001, Math.PI - 0.001); this.updateCamera(); }
+  orbit(dx, dy, pivot) {
+    if (!pivot) { this.sph.theta -= dx * 0.0075; this.sph.phi = THREE.MathUtils.clamp(this.sph.phi - dy * 0.0075, 0.001, Math.PI - 0.001); this.updateCamera(); return; }
+    // rotazione attorno a un punto (selezione / punto toccato) senza salti della vista
+    const cam = this.persp.position.clone(); const right = new THREE.Vector3().setFromMatrixColumn(this.persp.matrixWorld, 0).normalize();
+    const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -dx * 0.0075);
+    const tryRot = withPitch => {
+      const q = withPitch ? qy.clone().multiply(new THREE.Quaternion().setFromAxisAngle(right, -dy * 0.0075)) : qy;
+      const c = cam.clone().sub(pivot).applyQuaternion(q).add(pivot), t = this.target.clone().sub(pivot).applyQuaternion(q).add(pivot);
+      const s = new THREE.Spherical().setFromVector3(c.clone().sub(t));
+      return s.phi > 0.01 && s.phi < Math.PI - 0.01 ? { t, s } : null;
+    };
+    const r = tryRot(true) || tryRot(false); if (!r) return;
+    this.target.copy(r.t); this.sph.phi = r.s.phi; this.sph.theta = r.s.theta; this.updateCamera();
+  }
   pan(dx, dy) {
     const s = this.worldPerPixel(this.target);
     const cam = this.camera; const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0); const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);

@@ -68,6 +68,7 @@ export function tessellate(c) {
     const out = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; out.push([c.c[0] + Math.cos(a) * c.r, c.c[1] + Math.sin(a) * c.r]); }
     return { pts: out, closed: true };
   }
+  if (c.t === 'bez') return { pts: bezPoints(c), closed: !!c.closed && c.p.length > 2 };
   if (c.t === 'spline') {
     if (c.p.length < 3) return { pts: c.p.map(p => p.slice()), closed: c.closed && c.p.length > 2 };
     const curve = new THREE.CatmullRomCurve3(c.p.map(p => new THREE.Vector3(p[0], p[1], 0)), !!c.closed, 'centripetal');
@@ -263,6 +264,7 @@ export function curveDistance(c, p) {
 }
 // indice di inserimento di un nuovo punto di controllo
 export function insertIndex(c, p) {
+  if (c.t === 'bez') return bezClosest(c, p).seg + 1;
   const P = c.p; const n = c.closed ? P.length : P.length - 1; let best = Infinity, idx = 1;
   for (let i = 0; i < n; i++) { const { d } = segDist(p, P[i], P[(i + 1) % P.length]); if (d < best) { best = d; idx = i + 1; } }
   return idx;
@@ -271,9 +273,16 @@ export function insertIndex(c, p) {
 // handle modificabili di una curva → [{x,y,role}]
 export function handles(c) {
   if (c.t === 'circle') return [{ p: c.c, role: 'center' }, { p: [c.c[0] + c.r, c.c[1]], role: 'radius' }];
+  if (c.t === 'bez') {
+    const out = [];
+    c.p.forEach((p, i) => { if (c.hi[i]) out.push({ p: c.hi[i], role: 'hin', i }); if (c.ho[i]) out.push({ p: c.ho[i], role: 'hout', i }); });
+    c.p.forEach((p, i) => out.push({ p, role: 'pt', i })); // i nodi hanno la precedenza nel picking (ultimi)
+    return out;
+  }
   return c.p.map((p, i) => ({ p, role: 'pt', i }));
 }
 export function moveHandle(c, h, np) {
+  if (c.t === 'bez') return bezMoveHandle(c, h, np);
   if (c.t === 'circle') {
     if (h.role === 'center') { c.c = np; } else c.r = Math.max(0.01, d2(c.c, np));
     return;
@@ -291,7 +300,7 @@ export function curveInfo(c) {
   if (c.t === 'circle') return { kind: 'Cerchio', r: c.r };
   if (c.kind === 'rect') { const b = bbox(c.p); return { kind: 'Rettangolo', w: b.w, h: b.h }; }
   if (c.t === 'poly' && c.p.length === 2) return { kind: 'Linea', len: d2(c.p[0], c.p[1]) };
-  return { kind: c.t === 'spline' ? 'Curva' : 'Polilinea', len: pathLen(tessellate(c).pts, c.closed) };
+  return { kind: c.t === 'spline' ? 'Curva' : c.t === 'bez' ? 'Bézier' : 'Polilinea', len: pathLen(tessellate(c).pts, c.closed) };
 }
 export function curveBBox(c) { return bbox(tessellate(c).pts); }
 export function setRectSize(c, w, h) { const b = bbox(c.p); c.p = rectPts([b.x0, b.y0], [b.x0 + w, b.y0 + h]); }
@@ -299,3 +308,105 @@ export function setLineLength(c, L) {
   const [a, b] = c.p; const l = d2(a, b) || 1; c.p[1] = [a[0] + (b[0] - a[0]) / l * L, a[1] + (b[1] - a[1]) / l * L];
 }
 export function cloneCurve(c) { return JSON.parse(JSON.stringify(c)); }
+
+// ---------- curve di Bézier (tratti dritti e curvi nello stesso tracciato) ----------
+// c = {t:'bez', p:[nodi], hi:[maniglia entrante|null], ho:[maniglia uscente|null], m:['corner'|'sym'|'aligned'|'free'], closed}
+export function bezNew(p0) { return { t: 'bez', p: [p0], hi: [null], ho: [null], m: ['corner'], closed: false, kind: 'bez' }; }
+function cubic(a, b, c, d, t) { const u = 1 - t; return [u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0], u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1]]; }
+export function bezSegs(c) { const n = c.p.length; return c.closed && n > 2 ? n : n - 1; }
+function segCtrl(c, i) { const j = (i + 1) % c.p.length; return [c.p[i], c.ho[i] || c.p[i], c.hi[j] || c.p[j], c.p[j], !c.ho[i] && !c.hi[j]]; }
+function bezPoints(c) {
+  const out = []; const S = bezSegs(c);
+  for (let i = 0; i < S; i++) {
+    const [a, b, cc, d, straight] = segCtrl(c, i);
+    if (straight) { out.push(a.slice()); continue; }
+    const L = d2(a, b) + d2(b, cc) + d2(cc, d); const n = Math.max(8, Math.min(64, Math.ceil(L / 1.5)));
+    for (let k = 0; k < n; k++) out.push(cubic(a, b, cc, d, k / n));
+  }
+  if (!(c.closed && c.p.length > 2) && c.p.length) out.push(c.p[c.p.length - 1].slice());
+  return out;
+}
+export function bezClosest(c, p) {
+  let best = { d: Infinity, seg: 0, t: 0 }; const S = bezSegs(c);
+  for (let i = 0; i < S; i++) {
+    const [a, b, cc, d] = segCtrl(c, i);
+    for (let k = 0; k <= 40; k++) { const t = k / 40; const q = cubic(a, b, cc, d, t); const dd = d2(q, p); if (dd < best.d) best = { d: dd, seg: i, t }; }
+  }
+  return best;
+}
+// inserisce un nodo mantenendo la forma (de Casteljau)
+export function bezInsert(c, p) {
+  const { seg, t } = bezClosest(c, p); const j = (seg + 1) % c.p.length; const [a, b, cc, d, straight] = segCtrl(c, seg);
+  const L = (u, v, t) => [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t];
+  if (straight) { const q = L(a, d, t); c.p.splice(seg + 1, 0, q); c.hi.splice(seg + 1, 0, null); c.ho.splice(seg + 1, 0, null); c.m.splice(seg + 1, 0, 'corner'); return seg + 1; }
+  const ab = L(a, b, t), bc = L(b, cc, t), cd = L(cc, d, t), abc = L(ab, bc, t), bcd = L(bc, cd, t), q = L(abc, bcd, t);
+  c.ho[seg] = c.ho[seg] ? ab : null; c.hi[j] = c.hi[j] ? cd : null;
+  c.p.splice(seg + 1, 0, q); c.hi.splice(seg + 1, 0, abc); c.ho.splice(seg + 1, 0, bcd); c.m.splice(seg + 1, 0, 'aligned');
+  return seg + 1;
+}
+export function bezDelete(c, i) { for (const k of ['p', 'hi', 'ho', 'm']) c[k].splice(i, 1); }
+function bezMoveHandle(c, h, np) {
+  const i = h.i;
+  if (h.role === 'pt') { const dx = np[0] - c.p[i][0], dy = np[1] - c.p[i][1]; c.p[i] = np; for (const k of ['hi', 'ho']) if (c[k][i]) c[k][i] = [c[k][i][0] + dx, c[k][i][1] + dy]; return; }
+  const own = h.role === 'hout' ? 'ho' : 'hi', other = own === 'ho' ? 'hi' : 'ho'; const P = c.p[i];
+  c[own][i] = np; const mode = c.m[i];
+  if (mode === 'corner') c.m[i] = 'free';
+  if (mode === 'sym') c[other][i] = [2 * P[0] - np[0], 2 * P[1] - np[1]];
+  else if (mode === 'aligned' && c[other][i]) {
+    const L = d2(c[other][i], P); const v = [P[0] - np[0], P[1] - np[1]]; const l = Math.hypot(...v) || 1;
+    c[other][i] = [P[0] + v[0] / l * L, P[1] + v[1] / l * L];
+  }
+}
+// cambia tipo di nodo: corner | sym | aligned | free
+export function bezSetMode(c, i, mode) {
+  const n = c.p.length; const P = c.p[i];
+  if (mode === 'corner') { c.hi[i] = null; c.ho[i] = null; c.m[i] = 'corner'; return; }
+  if (!c.hi[i] && !c.ho[i]) {
+    const prev = c.p[(i - 1 + n) % n], next = c.p[(i + 1) % n];
+    const hasPrev = c.closed || i > 0, hasNext = c.closed || i < n - 1;
+    const A = hasPrev ? prev : P, B = hasNext ? next : P;
+    let dir = [B[0] - A[0], B[1] - A[1]]; let l = Math.hypot(...dir); if (l < 1e-9) { dir = [1, 0]; l = 1; }
+    const len = ((hasPrev ? d2(prev, P) : 0) + (hasNext ? d2(next, P) : 0)) / ((hasPrev && hasNext) ? 2 : 1) / 3 || 5;
+    c.ho[i] = [P[0] + dir[0] / l * len, P[1] + dir[1] / l * len]; c.hi[i] = [P[0] - dir[0] / l * len, P[1] - dir[1] / l * len];
+  } else if (mode === 'sym' || mode === 'aligned') {
+    const src = c.ho[i] || [2 * P[0] - c.hi[i][0], 2 * P[1] - c.hi[i][1]];
+    c.ho[i] = src;
+    const v = [P[0] - src[0], P[1] - src[1]];
+    if (mode === 'sym' || !c.hi[i]) c.hi[i] = [P[0] + v[0], P[1] + v[1]];
+    else { const L = d2(c.hi[i], P); const l = Math.hypot(...v) || 1; c.hi[i] = [P[0] + v[0] / l * L, P[1] + v[1] / l * L]; }
+  } else { // libero: crea la maniglia mancante
+    if (!c.ho[i]) c.ho[i] = [2 * P[0] - c.hi[i][0], 2 * P[1] - c.hi[i][1]];
+    if (!c.hi[i]) c.hi[i] = [2 * P[0] - c.ho[i][0], 2 * P[1] - c.ho[i][1]];
+  }
+  c.m[i] = mode;
+}
+// conversione di polilinee / spline in Bézier
+export function toBezier(c) {
+  if (c.t === 'bez') return c;
+  if (c.t === 'circle') { // 4 nodi simmetrici
+    const k = 0.5523 * c.r, [x, y] = c.c;
+    const p = [[x + c.r, y], [x, y + c.r], [x - c.r, y], [x, y - c.r]];
+    return { id: c.id, t: 'bez', closed: true, kind: 'bez', m: ['sym', 'sym', 'sym', 'sym'], p,
+      ho: [[x + c.r, y + k], [x - k, y + c.r], [x - c.r, y - k], [x + k, y - c.r]], hi: [[x + c.r, y - k], [x + k, y + c.r], [x - c.r, y + k], [x - k, y - c.r]] };
+  }
+  const p = c.p.map(q => q.slice()); const n = p.length; const out = { id: c.id, t: 'bez', closed: !!c.closed, kind: 'bez', p, hi: p.map(() => null), ho: p.map(() => null), m: p.map(() => 'corner') };
+  if (c.t === 'spline') {
+    for (let i = 0; i < n; i++) {
+      const hasPrev = c.closed || i > 0, hasNext = c.closed || i < n - 1;
+      const prev = p[(i - 1 + n) % n], next = p[(i + 1) % n];
+      const A = hasPrev ? prev : p[i], B = hasNext ? next : p[i]; const t = [(B[0] - A[0]) / 6, (B[1] - A[1]) / 6];
+      if (hasNext) out.ho[i] = [p[i][0] + t[0], p[i][1] + t[1]];
+      if (hasPrev) out.hi[i] = [p[i][0] - t[0], p[i][1] - t[1]];
+      out.m[i] = 'aligned';
+    }
+  }
+  return out;
+}
+// applica una funzione a tutte le coordinate di una curva (specchio, scala…)
+export function mapCurve(c, fn) {
+  if (c.c) c.c = fn(c.c);
+  if (c.p) c.p = c.p.map(fn);
+  if (c.hi) c.hi = c.hi.map(q => q && fn(q));
+  if (c.ho) c.ho = c.ho.map(q => q && fn(q));
+  return c;
+}

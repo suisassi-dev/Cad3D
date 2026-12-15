@@ -3,6 +3,9 @@ const i = d => `<svg class="i" viewBox="0 0 24 24">${d}</svg>`;
 export const ICON = {
   select: i('<path d="M5 3l14 8-6 1.6L10 19z"/><path d="M13 12.6l4.5 6"/>'),
   pen: i('<path d="M4 20l1.2-4.6L16.6 4a2 2 0 012.8 0l.6.6a2 2 0 010 2.8L8.6 18.8z"/><path d="M14.5 6.1l3.4 3.4"/>'),
+  bez: i('<path d="M4 18C6 8 12 6 20 6"/><rect x="2.5" y="16.5" width="3" height="3"/><circle cx="20" cy="6" r="1.6"/><path d="M12 4l4 8" opacity=".55"/><circle cx="16" cy="12" r="1.2"/><circle cx="12" cy="4" r="1.2"/>'),
+  edge: i('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" opacity=".45"/><path d="M4 7.5l8 4.5" stroke-width="3"/>'),
+  vertex: i('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" opacity=".45"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>'),
   line: i('<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.6"/><circle cx="19" cy="5" r="1.6"/>'),
   rect: i('<rect x="4" y="6" width="16" height="12" rx="1"/>'),
   circle: i('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r=".8"/>'),

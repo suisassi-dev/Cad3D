@@ -116,23 +116,43 @@ export function bodyMaterial(color = '#b9c2cc') {
 }
 // geometria di visualizzazione: normali con angolo di piega (bordi vivi, superfici curve lisce)
 // stesso ordine dei triangoli della geometria canonica → faceIndex coincide
-function displayGeometry(geom) { return toCreasedNormals(geom, THREE.MathUtils.degToRad(32)); }
+export function displayGeometry(geom) { return toCreasedNormals(geom, THREE.MathUtils.degToRad(32)); }
+// modalità di visualizzazione: solid | wire+ (solido + wireframe) | wire | xray
+export let VIEW = 'solid';
+export function setViewMode(m) { VIEW = m; }
+export function applyView(mesh) {
+  const m = mesh.material; m.wireframe = VIEW === 'wire'; m.transparent = VIEW === 'xray'; m.opacity = VIEW === 'xray' ? 0.28 : 1; m.depthWrite = VIEW !== 'xray'; m.needsUpdate = true;
+  mesh.castShadow = VIEW === 'solid' || VIEW === 'wire+';
+  const old = mesh.children.find(c => c.userData.wire); if (old) { old.geometry.dispose(); mesh.remove(old); }
+  if (VIEW === 'wire+') {
+    const w = new THREE.LineSegments(new THREE.WireframeGeometry(bodyGeom(mesh)), new THREE.LineBasicMaterial({ color: 0x3d4a58, transparent: true, opacity: 0.35 }));
+    w.userData.wire = true; w.raycast = () => {}; mesh.add(w);
+  }
+}
 export function bodyGeom(mesh) { return mesh.userData.geom || mesh.geometry; }
 export function makeBody(geom, { name = 'Corpo', color = '#b9c2cc', id } = {}) {
   const mesh = new THREE.Mesh(displayGeometry(geom), bodyMaterial(color));
   mesh.userData = { kind: 'body', id: id || Math.random().toString(36).slice(2, 10), name, color, geom };
   mesh.name = name;
   mesh.castShadow = true; mesh.receiveShadow = true;
-  refreshEdges(mesh);
+  refreshEdges(mesh); applyView(mesh);
   return mesh;
 }
-export function refreshEdges(mesh) {
+export function refreshEdges(mesh, g = bodyGeom(mesh)) {
   const old = mesh.children.find(c => c.userData.edges); if (old) { old.geometry.dispose(); mesh.remove(old); }
-  const e = new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeom(mesh), 33), new THREE.LineBasicMaterial({ color: 0x1d232b, transparent: true, opacity: 0.85 }));
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 33), new THREE.LineBasicMaterial({ color: 0x1d232b, transparent: true, opacity: 0.85 }));
   e.userData.edges = true; e.raycast = () => {};
   mesh.add(e);
 }
-export function setBodyGeometry(mesh, geom) { mesh.geometry.dispose(); mesh.userData.geom = geom; mesh.geometry = displayGeometry(geom); refreshEdges(mesh); }
+// keepFeatures=false: la nuova geometria diventa definitiva (raccordi/smussi incorporati)
+export function setBodyGeometry(mesh, geom, keepFeatures = false) {
+  mesh.geometry.dispose(); mesh.userData.geom = geom; mesh.geometry = displayGeometry(geom); refreshEdges(mesh);
+  if (!keepFeatures) { delete mesh.userData.base; mesh.userData.features = []; }
+  applyView(mesh);
+}
+// anteprima temporanea (non tocca la geometria canonica)
+export function showGeometry(mesh, geom) { mesh.geometry.dispose(); mesh.geometry = displayGeometry(geom); refreshEdges(mesh, geom); if (VIEW === 'wire+') applyView(mesh); }
+export function restoreGeometry(mesh) { showGeometry(mesh, bodyGeom(mesh)); }
 
 // geometria in coordinate mondo
 export function worldGeometry(obj) {
@@ -162,13 +182,14 @@ export async function initManifold(wasmUrl) {
   return !!MF;
 }
 export const manifoldReady = () => !!MF;
-function toMF(g) {
+export const mf = () => MF;
+export function toMF(g) {
   const p = g.attributes.position.array; const ix = g.index ? g.index.array : null;
   const mesh = new MF.Mesh({ numProp: 3, vertProperties: new Float32Array(p), triVerts: ix ? new Uint32Array(ix) : Uint32Array.from({ length: p.length / 3 }, (_, i) => i) });
   mesh.merge();
   return new MF.Manifold(mesh);
 }
-function fromMF(m) {
+export function fromMF(m) {
   const mesh = m.getMesh(); const g = new THREE.BufferGeometry();
   const vp = mesh.numProp === 3 ? mesh.vertProperties : Float32Array.from({ length: mesh.numVert * 3 }, (_, i) => mesh.vertProperties[Math.floor(i / 3) * mesh.numProp + i % 3]);
   g.setAttribute('position', new THREE.Float32BufferAttribute(vp, 3)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.triVerts), 1));

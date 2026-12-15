@@ -9,6 +9,7 @@ import * as SK from './sketch.js';
 import * as MD from './model.js';
 import * as IO from './io.js';
 import { ICON } from './icons.js';
+import * as FT from './features.js';
 
 const { Plane, uid } = SK;
 const $ = s => document.querySelector(s);
@@ -23,7 +24,8 @@ const root = vp.root;
 const S = {
   tool: 'pen', sel: [], multi: false, active: null,
   workPlane: 'ground',
-  set: load('sagoma.settings', { shapes: true, snap: true, step: 1, finger: false, sides: 6, shadows: true }),
+  set: load('sagoma.settings', { shapes: true, snap: true, step: 1, finger: false, sides: 6, shadows: true, orbitSel: true }),
+  selMode: 'object', subSel: null, subOps: { edge: { type: 'fillet', r: 2 }, vertex: { type: 'chamfer', r: 2 } }, bz: null, view: 'solid',
   edit: null, ext: null, rev: null, stroke: null, hover: null, ctxOpen: true,
 };
 function load(k, d) { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch { return d; } }
@@ -92,7 +94,12 @@ function countName(base) { const n = allOf('body').length + allOf('sketch').leng
 // ======================================================================
 function ser(o) {
   const u = o.userData; const base = { k: u.kind, id: u.id, name: u.name, v: o.visible, m: o.matrix.toArray() };
-  if (u.kind === 'body') { const g = MD.bodyGeom(o); return { ...base, color: u.color, p: g.attributes.position.array, i: g.index.array }; }
+  if (u.mirror) base.mirror = JSON.parse(JSON.stringify(u.mirror));
+  if (u.kind === 'body') {
+    const g = MD.bodyGeom(o); const r = { ...base, color: u.color, p: g.attributes.position.array, i: g.index.array };
+    if (u.base && u.features?.length) { r.bp = u.base.attributes.position.array; r.bi = u.base.index.array; r.feat = JSON.parse(JSON.stringify(u.features)); }
+    return r;
+  }
   if (u.kind === 'sketch') return { ...base, plane: u.plane, curves: JSON.parse(JSON.stringify(u.curves)), hostId: u.hostId };
   if (u.kind === 'ref') return { ...base, img: u.img, w: u.w, h: u.h, opacity: u.opacity };
   if (u.kind === 'group') return { ...base, children: o.children.filter(c => kindOf(c)).map(ser) };
@@ -103,12 +110,17 @@ function deser(d, fresh = false) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.p instanceof Float32Array ? d.p : new Float32Array(d.p), 3));
     g.setIndex(new THREE.BufferAttribute(d.i instanceof Uint32Array ? d.i : new Uint32Array(d.i), 1)); g.computeBoundingBox(); g.computeBoundingSphere();
     o = MD.makeBody(g, { name: d.name, color: d.color, id });
+    if (d.bp && d.feat?.length) {
+      const b = new THREE.BufferGeometry(); b.setAttribute('position', new THREE.BufferAttribute(d.bp instanceof Float32Array ? d.bp : new Float32Array(d.bp), 3));
+      b.setIndex(new THREE.BufferAttribute(d.bi instanceof Uint32Array ? d.bi : new Uint32Array(d.bi), 1)); o.userData.base = b; o.userData.features = JSON.parse(JSON.stringify(d.feat));
+    }
   } else if (d.k === 'sketch') {
     o = makeSketch(Plane.fromJSON(d.plane), { name: d.name, hostId: d.hostId, id }); o.userData.curves = JSON.parse(JSON.stringify(d.curves));
     if (fresh) for (const c of o.userData.curves) c.id = uid();
   } else if (d.k === 'ref') o = makeRef(d.img, d.w, d.h, { name: d.name, id, opacity: d.opacity });
   else if (d.k === 'group') { o = new THREE.Group(); o.userData = { kind: 'group', id, name: d.name }; for (const c of d.children || []) o.add(deser(c, fresh)); }
   if (!o) return null;
+  if (d.mirror) o.userData.mirror = JSON.parse(JSON.stringify(d.mirror));
   o.name = d.name; o.visible = d.v !== false; new THREE.Matrix4().fromArray(d.m).decompose(o.position, o.quaternion, o.scale);
   if (d.k === 'sketch') rebuildSketch(o);
   return o;
@@ -118,7 +130,7 @@ function restore(snap) {
   const selIds = S.sel.map(o => o.userData.id); const activeId = S.active?.userData.id;
   for (const c of [...root.children]) { root.remove(c); c.traverse(x => { if (x.isMesh || x.isLine2 || x.isLineSegments) x.geometry?.dispose(); }); }
   for (const d of snap) { const o = deser(d); if (o) root.add(o); }
-  S.edit = null; S.ext = null; S.rev = null; clearPreview();
+  S.edit = null; S.ext = null; S.rev = null; S.subSel = null; S.bz = null; clearPreview();
   setSelection(selIds.map(byId).filter(Boolean)); S.active = activeId ? byId(activeId) : null;
   refresh();
 }
@@ -133,8 +145,9 @@ function redo() { if (H.idx < H.stack.length - 1) { H.idx++; restore(H.stack[H.i
 // ---------- progetto su file / IndexedDB ----------
 function b64(arr) { const u8 = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 function unb64(s, T) { const bin = atob(s); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new T(u8.buffer); }
-function packNode(n) { const o = { ...n }; if (n.k === 'body') { o.p = b64(n.p instanceof Float32Array ? n.p : Float32Array.from(n.p)); o.i = b64(n.i instanceof Uint32Array ? n.i : Uint32Array.from(n.i)); } if (n.children) o.children = n.children.map(packNode); return o; }
-function unpackNode(n) { const o = { ...n }; if (n.k === 'body' && typeof n.p === 'string') { o.p = unb64(n.p, Float32Array); o.i = unb64(n.i, Uint32Array); } if (n.children) o.children = n.children.map(unpackNode); return o; }
+const f32 = a => a instanceof Float32Array ? a : Float32Array.from(a), u32 = a => a instanceof Uint32Array ? a : Uint32Array.from(a);
+function packNode(n) { const o = { ...n }; if (n.k === 'body') { o.p = b64(f32(n.p)); o.i = b64(u32(n.i)); if (n.bp) { o.bp = b64(f32(n.bp)); o.bi = b64(u32(n.bi)); } } if (n.children) o.children = n.children.map(packNode); return o; }
+function unpackNode(n) { const o = { ...n }; if (n.k === 'body' && typeof n.p === 'string') { o.p = unb64(n.p, Float32Array); o.i = unb64(n.i, Uint32Array); if (n.bp) { o.bp = unb64(n.bp, Float32Array); o.bi = unb64(n.bi, Uint32Array); } } if (n.children) o.children = n.children.map(unpackNode); return o; }
 function projectJSON() { return JSON.stringify({ app: 'Sagoma', version: 1, units: 'mm', nodes: snapshot().map(packNode) }); }
 function loadProject(json) {
   const d = typeof json === 'string' ? JSON.parse(json) : json; if (!d.nodes) throw new Error('File non valido');
@@ -283,6 +296,17 @@ const snapV = v => S.set.snap ? Math.max(S.set.step, Math.round(v / S.set.step) 
 // router di input: Pencil = strumento, dita = navigazione
 // ======================================================================
 const ptrs = new Map(); let nav = null; let gesture = null;
+// centro di rotazione: selezione o oggetto attivo, altrimenti il punto toccato
+function orbitPivot(p) {
+  if (S.set.orbitSel) {
+    if (S.subSel) return new THREE.Box3().setFromObject(S.subSel.body).getCenter(new THREE.Vector3());
+    if (S.sel.length) { const b = MD.bboxOf(S.sel); if (!b.isEmpty()) return b.getCenter(new THREE.Vector3()); }
+    if (S.ext) return extAnchor().base;
+    const act = S.edit?.sketch || S.rev?.sketch || S.bz?.ctx.sketch;
+    if (act && act.parent) { const b = new THREE.Box3().setFromObject(act); if (!b.isEmpty()) return b.getCenter(new THREE.Vector3()); }
+  }
+  const hit = pickAt(p.x, p.y); return hit ? hit.point.clone() : null;
+}
 function P(e) { const r = rect(); return { x: e.clientX - r.left, y: e.clientY - r.top, pressure: e.pressure, type: e.pointerType, e }; }
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => {
@@ -295,7 +319,7 @@ canvas.addEventListener('pointerdown', e => {
     const touches = [...ptrs.values()].filter(r => r.type === 'touch');
     if (touches.length === 1) {
       if (S.set.finger || tool().wantsTouch?.(p)) { rec.mode = 'tool'; tool().down?.(p); }
-      else rec.mode = 'orbit';
+      else { rec.mode = 'orbit'; rec.pivot = orbitPivot(p); }
       gesture = { n: 1, t0: rec.t0, moved: false };
     } else {
       for (const r of touches) if (r.mode === 'tool') { tool().cancel?.(); r.mode = 'pinch'; }
@@ -304,7 +328,7 @@ canvas.addEventListener('pointerdown', e => {
     }
   } else if (e.pointerType === 'mouse') {
     if (e.button === 0 && !e.altKey) { rec.mode = 'tool'; tool().down?.(p); }
-    else rec.mode = (e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
+    else { rec.mode = (e.button === 1 || e.shiftKey) ? 'pan' : 'orbit'; if (rec.mode === 'orbit') rec.pivot = orbitPivot(p); }
   } else { rec.mode = 'tool'; tool().down?.(p); }
   drawOverlay();
 });
@@ -317,7 +341,7 @@ canvas.addEventListener('pointermove', e => {
   if (rec.mode === 'tool') {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ce of (evs.length ? evs : [e])) tool().move?.(P(ce));
-  } else if (rec.mode === 'orbit') vp.orbit(dx, dy);
+  } else if (rec.mode === 'orbit') vp.orbit(dx, dy, rec.pivot);
   else if (rec.mode === 'pan') vp.pan(dx, dy);
   else if (rec.mode === 'pinch') {
     const ts = [...ptrs.values()].filter(r => r.mode === 'pinch'); if (ts.length < 2) return;
@@ -338,7 +362,7 @@ function endPtr(e, cancel = false) {
     gesture = null;
   }
   if (left.length < 2) nav = null;
-  if (left.length === 1 && left[0].mode === 'pinch') left[0].mode = 'orbit';
+  if (left.length === 1 && left[0].mode === 'pinch') { left[0].mode = 'orbit'; left[0].pivot = orbitPivot(left[0]); }
   drawOverlay();
 }
 canvas.addEventListener('pointerup', e => endPtr(e));
@@ -367,6 +391,7 @@ function polyPath(plane, pts, closed) {
 }
 function paintOverlay() {
   octx.clearRect(0, 0, vp.w, vp.h);
+  paintSub();
   tool().paint?.();
   // indicatore hover della Pencil
   if (S.hover && S.hover.type === 'pen' && !ptrs.size && ['pen', 'line', 'rect', 'circle', 'poly'].includes(S.tool)) {
@@ -401,8 +426,9 @@ TOOLS.pen = {
       c.p[0] = a.uv; c.p[c.p.length - 1] = b.uv;
       if (c.p.length > 2 && SK.dist2(c.p[0], c.p[c.p.length - 1]) < snapTol * 0.5) { c.p.pop(); c.closed = true; if (c.t === 'poly') c.r = c.p.map(() => 0); }
     } else if (c.t === 'poly' && S.set.snap) c.p = c.p.map(q => snapUV(s.ctx, q).uv);
-    curveFromStroke(s.ctx, c);
-    toast({ line: 'Linea', polyline: 'Polilinea', rect: 'Rettangolo', circle: 'Cerchio', polygon: 'Poligono', spline: 'Curva' }[c.kind] || 'Curva', 900);
+    const fin = c.t === 'spline' ? SK.toBezier(c) : c;
+    curveFromStroke(s.ctx, fin);
+    toast({ line: 'Linea', polyline: 'Polilinea', rect: 'Rettangolo', circle: 'Cerchio', polygon: 'Poligono', spline: 'Curva', bez: 'Curva Bézier' }[fin.kind] || 'Curva', 900);
   },
   cancel() { S.stroke = null; },
   paint() {
@@ -454,6 +480,42 @@ TOOLS.poly = {
   cancel() { S.stroke = null; },
   paint() { const s = S.stroke; if (!s || !s.r) return; octx.strokeStyle = '#1f5fd6'; octx.lineWidth = 2.5; polyPath(s.ctx.plane, SK.polygonPts(s.a, s.r, S.set.sides, s.rot), true); octx.stroke(); const e = scr(s.ctx.plane, s.a); if (e) label(e[0], e[1], `${S.set.sides} lati · R ${f1(s.r)}`); },
 };
+// --- penna Bézier: tocco = nodo a spigolo, tocca e trascina = nodo curvo simmetrico ---
+TOOLS.bez = {
+  hint: 'Tocca per nodi a spigolo (tratti dritti), tocca e trascina per nodi curvi. Tocca il primo nodo per chiudere, l\'ultimo (o Invio) per finire.',
+  down(p) {
+    let b = S.bz;
+    if (!b) {
+      const ctx = drawContext(p.x, p.y); const h = planeUV(ctx.plane, p.x, p.y); if (!h) return;
+      S.bz = { ctx, c: SK.bezNew(snapUV(ctx, h.uv).uv), dragI: 0, hover: null }; refresh(); return;
+    }
+    const n = b.c.p.length; const first = scr(b.ctx.plane, b.c.p[0]), last = scr(b.ctx.plane, b.c.p[n - 1]);
+    if (n >= 3 && first && Math.hypot(first[0] - p.x, first[1] - p.y) < 20) { b.c.closed = true; b.dragI = 0; b.closing = true; return; }
+    if (n >= 2 && last && Math.hypot(last[0] - p.x, last[1] - p.y) < 16) { this.finish(); return; }
+    const h = planeUV(b.ctx.plane, p.x, p.y); if (!h) return;
+    const uv = snapUV(b.ctx, h.uv).uv; b.c.p.push(uv); b.c.hi.push(null); b.c.ho.push(null); b.c.m.push('corner'); b.dragI = n;
+  },
+  move(p) {
+    const b = S.bz; if (!b) return; const h = planeUV(b.ctx.plane, p.x, p.y); if (!h) return; b.hover = h.uv;
+    const i = b.dragI; if (i == null || i < 0) return; const P = b.c.p[i]; const v = [h.uv[0] - P[0], h.uv[1] - P[1]];
+    if (Math.hypot(...v) < wpp(h.world) * 6) { if (b.c.m[i] !== 'corner') { b.c.m[i] = 'corner'; b.c.hi[i] = b.c.ho[i] = null; } return; }
+    b.c.m[i] = 'sym'; b.c.ho[i] = [P[0] + v[0], P[1] + v[1]]; b.c.hi[i] = [P[0] - v[0], P[1] - v[1]];
+  },
+  up() { const b = S.bz; if (!b) return; b.dragI = -1; if (b.closing) this.finish(); },
+  hover(p) { const b = S.bz; if (!b) return; const h = planeUV(b.ctx.plane, p.x, p.y); if (h) b.hover = snapUV(b.ctx, h.uv).uv; },
+  finish() { const b = S.bz; S.bz = null; if (b && b.c.p.length >= 2) { if (b.c.closed && b.c.p.length < 3) b.c.closed = false; curveFromStroke(b.ctx, b.c); } else refresh(); },
+  paint() {
+    const b = S.bz; if (!b) return; const pl = b.ctx.plane; const c = b.c;
+    octx.strokeStyle = '#1f5fd6'; octx.lineWidth = 2.5; polyPath(pl, SK.tessellate(c).pts, c.closed); octx.stroke();
+    if (b.hover && !c.closed && b.dragI < 0) { octx.setLineDash([6, 5]); octx.lineWidth = 1.5; polyPath(pl, [c.p[c.p.length - 1], b.hover]); octx.stroke(); octx.setLineDash([]); }
+    paintBezHandles(pl, c, c.p.length - 1);
+  },
+};
+function paintBezHandles(pl, c, hi) {
+  octx.lineWidth = 1.2; octx.strokeStyle = 'rgba(255,122,26,.8)';
+  c.p.forEach((P, i) => { for (const H of [c.hi[i], c.ho[i]]) { if (!H) continue; const a = scr(pl, P), b = scr(pl, H); if (!a || !b) continue; octx.beginPath(); octx.moveTo(a[0], a[1]); octx.lineTo(b[0], b[1]); octx.stroke(); octx.fillStyle = '#fff'; octx.beginPath(); octx.moveTo(b[0], b[1] - 6); octx.lineTo(b[0] + 6, b[1]); octx.lineTo(b[0], b[1] + 6); octx.lineTo(b[0] - 6, b[1]); octx.closePath(); octx.fill(); octx.stroke(); } });
+  c.p.forEach((P, i) => { const s = scr(pl, P); if (!s) return; octx.fillStyle = i === hi ? '#ff7a1a' : '#fff'; octx.strokeStyle = '#ff7a1a'; octx.lineWidth = 2.2; octx.beginPath(); c.m[i] === 'corner' ? octx.rect(s[0] - 6, s[1] - 6, 12, 12) : octx.arc(s[0], s[1], 7, 0, 7); octx.fill(); octx.stroke(); });
+}
 // --- modifica curve ---
 function editCurve() { const e = S.edit; if (!e || !e.sketch.parent) return null; return e.sketch.userData.curves.find(c => c.id === e.id) || null; }
 function handleAt(p) {
@@ -474,20 +536,20 @@ TOOLS.edit = {
     if (h) {
       // punti coincidenti di altre curve: si muovono insieme (contorni restano chiusi)
       const linked = []; const c0 = editCurve();
-      for (const c of S.edit.sketch.userData.curves) {
+      if (h.role === 'pt' || h.role === 'center') for (const c of S.edit.sketch.userData.curves) {
         if (c === c0) continue;
         if (c.t === 'circle') { if (SK.dist2(c.c, h.p) < 1e-6) linked.push({ c, center: true }); continue; }
         c.p.forEach((q, j) => { if (SK.dist2(q, h.p) < 1e-6) linked.push({ c, j }); });
       }
-      S.edit.drag = { h, moved: false, linked }; S.edit.hi = h.role === 'pt' ? h.i : null;
+      S.edit.drag = { h, moved: false, linked }; S.edit.hi = h.i ?? null;
       this.lp = setTimeout(() => { if (S.edit?.drag && !S.edit.drag.moved) { this.deletePoint(h); S.edit.drag = null; } }, 600);
       refresh(); return;
     }
     const c = editCurve();
-    if (c && (c.t === 'spline' || (c.t === 'poly' && c.kind !== 'rect'))) {
+    if (c && (c.t === 'spline' || c.t === 'bez' || (c.t === 'poly' && c.kind !== 'rect'))) {
       const pl = sketchPlane(S.edit.sketch); const hh = planeUV(pl, p.x, p.y);
       if (hh && SK.curveDistance(c, hh.uv) < wpp(hh.world) * tolPx) {
-        const i = SK.insertIndex(c, hh.uv); c.p.splice(i, 0, hh.uv); if (c.r) c.r.splice(i, 0, 0);
+        let i; if (c.t === 'bez') i = SK.bezInsert(c, hh.uv); else { i = SK.insertIndex(c, hh.uv); c.p.splice(i, 0, hh.uv); if (c.r) c.r.splice(i, 0, 0); }
         rebuildSketch(S.edit.sketch); S.edit.drag = { h: { role: 'pt', i, p: c.p[i] }, moved: true }; S.edit.hi = i; return;
       }
     }
@@ -510,10 +572,12 @@ TOOLS.edit = {
   deletePoint(h) {
     const c = editCurve(); if (!c || h.role !== 'pt' || c.kind === 'rect') return;
     const min = c.closed ? 3 : 2; if (c.p.length <= min) { toast('Servono almeno ' + min + ' punti'); return; }
-    c.p.splice(h.i, 1); if (c.r) c.r.splice(h.i, 1); S.edit.hi = null; rebuildSketch(S.edit.sketch); commit('Elimina punto');
+    if (c.t === 'bez') SK.bezDelete(c, h.i); else { c.p.splice(h.i, 1); if (c.r) c.r.splice(h.i, 1); }
+    S.edit.hi = null; rebuildSketch(S.edit.sketch); commit('Elimina punto');
   },
   paint() {
     const c = editCurve(); if (!c) return; const pl = sketchPlane(S.edit.sketch);
+    if (c.t === 'bez') { paintBezHandles(pl, c, S.edit.hi); return; }
     if (c.t === 'spline') { octx.strokeStyle = 'rgba(255,122,26,.35)'; octx.lineWidth = 1; polyPath(pl, c.p, c.closed); octx.stroke(); }
     for (const h of SK.handles(c)) {
       const s = scr(pl, h.p); if (!s) continue; const hi = h.role === 'pt' && S.edit.hi === h.i;
@@ -543,7 +607,9 @@ TOOLS.select = {
   hint: 'Tocca per selezionare. Usa il gizmo per spostare/ruotare/scalare. Le azioni sono nel pannello a destra.',
   down() {},
   up(p) { if (p.tap) this.tap(p); },
+  hover(p) { if (S.selMode !== 'object') { S.subHover = pickSub(p); } },
   tap(p) {
+    if (S.selMode !== 'object') return tapSub(p);
     const hit = pickAt(p.x, p.y); const o = hit ? (S.deep ? hit.obj : topLevel(hit.obj)) : null;
     const add = S.multi || p.e?.shiftKey;
     if (!o) { if (!add) setSelection([]); return; }
@@ -552,7 +618,11 @@ TOOLS.select = {
   },
 };
 // --- estrusione / push-pull ---
-function clearPreview() { if (S.preview) { S.preview.geometry.dispose(); vp.scene.remove(S.preview); S.preview = null; vp.needs = true; } }
+function clearPreview() {
+  for (const k of ['preview', 'preview2']) if (S[k]) { S[k].geometry.dispose(); vp.scene.remove(S[k]); S[k] = null; }
+  if (S.prevHidden) { S.prevHidden.material.visible = true; for (const c of S.prevHidden.children) c.visible = true; S.prevHidden = null; }
+  vp.needs = true;
+}
 function extAnchor() {
   const e = S.ext; const r = e.regionsData; const c = SK.regionCentroid(r[0]);
   const base = e.plane.to3(c[0], c[1]); return { base, tip: base.clone().addScaledVector(e.plane.normal, e.dist) };
@@ -630,7 +700,20 @@ function updatePreview() {
     if (S.ext) { g = extGeometry(); op = resolveOp(S.ext); }
     else if (S.rev) { g = revGeometry(); op = resolveOp({ ...S.rev, dist: 1 }); }
     if (!g) { drawOverlay(); return; }
-    S.preview = new THREE.Mesh(g, previewMat(op === 'subtract' ? 0xe0565b : op === 'intersect' ? 0xb07cd8 : 0x4f8cff, op === 'subtract' || op === 'intersect')); S.preview.renderOrder = 4;
+    const col = op === 'subtract' ? 0xe0565b : op === 'intersect' ? 0xb07cd8 : 0x4f8cff;
+    const host = (S.ext || S.rev)?.host;
+    // anteprima del risultato finale (booleana live) quando c'è un corpo di destinazione
+    if (host && host.parent && op !== 'new' && MD.bodyGeom(host).index.count < 300000) {
+      try {
+        const res = MD.booleanGeom(MD.worldGeometry(host), g, op);
+        const m = host.material.clone(); m.visible = true; m.emissive = new THREE.Color(col); m.emissiveIntensity = 0.04;
+        S.preview2 = new THREE.Mesh(MD.displayGeometry(res), m); S.preview2.castShadow = true;
+        const e = new THREE.LineSegments(new THREE.EdgesGeometry(res, 33), new THREE.LineBasicMaterial({ color: 0x1d232b, transparent: true, opacity: 0.85 })); S.preview2.add(e);
+        vp.scene.add(S.preview2); host.material.visible = false; for (const c of host.children) c.visible = false; S.prevHidden = host;
+      } catch (err) { console.warn(err); }
+    }
+    S.preview = new THREE.Mesh(g, previewMat(col, op === 'subtract' || op === 'intersect')); S.preview.renderOrder = 4;
+    if (S.preview2) { S.preview.material.opacity = 0.18; }
     vp.scene.add(S.preview); vp.needs = true; drawOverlay();
   });
 }
@@ -715,9 +798,9 @@ function ungroupSel() {
   const out = []; for (const g of S.sel) { if (kindOf(g) !== 'group') { out.push(g); continue; } for (const c of [...g.children]) { root.attach(c); out.push(c); } g.parent.remove(g); }
   setSelection(out); commit('Separa');
 }
-function duplicateSel(offset = true) {
+function duplicateSel(offset = false) {
   const out = []; for (const o of S.sel) { o.updateWorldMatrix(true, true); const d = ser(o); const c = deser(d, true); c.name = c.userData.name = (o.userData.name || '') + ' copia'; o.parent.add(c); if (offset) c.position.x += S.set.step * 10; out.push(c); }
-  setSelection(out); commit('Duplica');
+  setSelection(out); commit('Duplica'); toast('Copia creata nella stessa posizione: spostala con il gizmo', 2000);
 }
 function bakeMirror(o, M) {
   // copia specchiata con trasformazioni applicate (M in coordinate mondo)
@@ -726,19 +809,136 @@ function bakeMirror(o, M) {
   if (k === 'sketch') {
     const pl = sketchPlane(o); const np = new Plane(pl.origin.clone().applyMatrix4(M), pl.normal.clone().transformDirection(M), pl.xAxis.clone().transformDirection(M));
     const sk = makeSketch(np, { name: o.userData.name + ' specchio' }); const fl = p => [p[0], -p[1]];
-    sk.userData.curves = o.userData.curves.map(c => { const n = SK.cloneCurve(c); n.id = uid(); if (n.c) n.c = fl(n.c); if (n.p) n.p = n.p.map(fl); return n; });
+    sk.userData.curves = o.userData.curves.map(c => { const n = SK.cloneCurve(c); n.id = uid(); return SK.mapCurve(n, fl); });
     rebuildSketch(sk); return sk;
   }
   if (k === 'group') { const g = new THREE.Group(); g.userData = { kind: 'group', id: uid(), name: o.userData.name + ' specchio' }; g.name = g.userData.name; for (const c of o.children) { const m = bakeMirror(c, M); if (m) g.add(m); } return g; }
   if (k === 'ref') return null;
   return null;
 }
+function mirrorMatrix(m) {
+  const c = new THREE.Vector3(...m.c); const sc = new THREE.Vector3(1, 1, 1); sc[m.axis] = -1;
+  return new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeScale(sc.x, sc.y, sc.z)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+}
+// corpi e gruppi: specchio "live" (come il modificatore Mirror di Blender) finché non si applica; schizzi: copia diretta
 function mirrorSel(axis, about = 'origin') {
   const c = about === 'origin' ? new THREE.Vector3() : MD.bboxOf(S.sel).getCenter(new THREE.Vector3());
-  const s = new THREE.Vector3(1, 1, 1); s[axis] = -1;
-  const M = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeScale(s.x, s.y, s.z)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
-  const out = []; for (const o of S.sel) { const m = bakeMirror(o, M); if (m) { root.add(m); out.push(m); } }
-  setSelection([...S.sel, ...out]); commit('Specchia');
+  const live = S.sel.filter(o => kindOf(o) === 'body' || kindOf(o) === 'group'), sk = S.sel.filter(o => kindOf(o) === 'sketch');
+  for (const o of live) o.userData.mirror = { axis, c: c.toArray(), merge: o.userData.mirror?.merge ?? true };
+  const out = []; const M = mirrorMatrix({ axis, c: c.toArray() }); for (const o of sk) { const m = bakeMirror(o, M); if (m) { root.add(m); out.push(m); } }
+  if (live.length) S.sub = null;
+  if (out.length) setSelection([...S.sel, ...out]);
+  commit('Specchia'); if (live.length) toast('Specchio attivo: sposta, ruota o scala l\'originale, poi "Applica"', 2800);
+}
+async function applyMirror(o) {
+  const m = o.userData.mirror; if (!m) return;
+  await busy(async () => {
+    const M = mirrorMatrix(m); delete o.userData.mirror;
+    if (m.merge) {
+      for (const b of bodiesIn([o])) {
+        const mg = bakeMirror(b, M); let res = MD.booleanGeom(MD.worldGeometry(b), MD.bodyGeom(mg), 'union');
+        b.updateWorldMatrix(true, false); res = res.clone(); res.applyMatrix4(b.matrixWorld.clone().invert()); MD.setBodyGeometry(b, res);
+      }
+    } else { const c = bakeMirror(o, M); if (c) root.add(c); }
+    commit('Applica specchio'); refresh();
+  });
+}
+const ghosts = new Map();
+function syncGhosts() {
+  const used = new Set();
+  root.traverse(o => {
+    const m = o.userData?.mirror; if (!m || !visibleIn(o)) return; const M = mirrorMatrix(m);
+    o.traverse(b => {
+      if (kindOf(b) !== 'body' || !visibleIn(b)) return; let g = ghosts.get(b);
+      if (!g) {
+        g = new THREE.Mesh(b.geometry, b.material); g.matrixAutoUpdate = false; g.raycast = () => {}; g.castShadow = true;
+        const e = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1d232b, transparent: true, opacity: 0.45 })); e.raycast = () => {}; g.add(e);
+        vp.helpers.add(g); ghosts.set(b, g);
+      }
+      g.geometry = b.geometry; g.material = b.material; const ed = b.children.find(c => c.userData.edges); if (ed) g.children[0].geometry = ed.geometry;
+      b.updateWorldMatrix(true, false); g.matrix.copy(M).multiply(b.matrixWorld); used.add(b);
+    });
+  });
+  for (const [b, g] of ghosts) if (!used.has(b)) { vp.helpers.remove(g); ghosts.delete(b); }
+}
+vp.beforeRender = syncGhosts;
+function mirroredExtras(src) {
+  const out = []; root.traverse(o => { if (o.userData?.mirror && visibleIn(o)) for (const b of bodiesIn([o])) if (src.includes(b)) { const m = bakeMirror(b, mirrorMatrix(o.userData.mirror)); if (m) out.push(m); } }); return out;
+}
+
+// ======================================================================
+// selezione di lati e vertici, raccordi e smussi parametrici
+// ======================================================================
+function sceneBodies() { return bodiesIn(root.children.filter(c => kindOf(c))); }
+function occluded(wp) {
+  const cam = vp.camera.position.clone(); const dir = wp.clone().sub(cam); const d = dir.length(); dir.normalize();
+  const rc = new THREE.Raycaster(cam, dir, 0, Math.max(0, d - wpp(wp) * 4)); return rc.intersectObjects(sceneBodies(), false).length > 0;
+}
+function pickSub(p) {
+  const mode = S.selMode; let best = null, bd = mode === 'edge' ? 16 : 22;
+  for (const b of sceneBodies()) {
+    b.updateWorldMatrix(true, false); const g = MD.bodyGeom(b); const M = b.matrixWorld;
+    if (mode === 'edge') for (const e of FT.sharpEdges(g)) {
+      const sp = e.pts.map(q => vp.project(q.clone().applyMatrix4(M)));
+      for (let i = 0; i < sp.length - 1; i++) {
+        const a = sp[i], c = sp[i + 1]; if (a[2] > 1 || c[2] > 1) continue; const r = SK.segDist([p.x, p.y], a, c);
+        if (r.d < bd) { const wp = e.pts[i].clone().lerp(e.pts[i + 1], r.t).applyMatrix4(M); if (occluded(wp)) continue; bd = r.d; best = { body: b, kind: 'edge', item: e }; }
+      }
+    } else for (const v of FT.cornerVertices(g)) {
+      const wp = v.p.clone().applyMatrix4(M); const s = vp.project(wp); if (s[2] > 1) continue; const d = Math.hypot(s[0] - p.x, s[1] - p.y);
+      if (d < bd && !occluded(wp)) { bd = d; best = { body: b, kind: 'vertex', item: v }; }
+    }
+  }
+  return best;
+}
+function clearSub() { if (S.subSel?.body?.parent) MD.restoreGeometry(S.subSel.body); S.subSel = null; vp.needs = true; }
+function tapSub(p) {
+  const h = pickSub(p);
+  if (!h) { clearSub(); refresh(); return; }
+  if (!S.subSel || S.subSel.body !== h.body || S.subSel.kind !== h.kind) { clearSub(); if (S.sel.length) setSelection([]); S.subSel = { body: h.body, kind: h.kind, items: [] }; }
+  const it = S.subSel.items; const i = it.indexOf(h.item); if (i >= 0) it.splice(i, 1); else it.push(h.item);
+  if (!it.length) clearSub(); else updateSubPreview();
+  refresh();
+}
+const edgeItems = es => es.flatMap(e => e.straight ? [{ a: e.pts[0].toArray(), b: e.pts[e.pts.length - 1].toArray() }] : e.segs.map(q => ({ a: q.A.toArray(), b: q.B.toArray() })));
+function subFeature() {
+  const s = S.subSel, o = S.subOps[s.kind]; const r = Math.max(0.01, o.r);
+  if (s.kind === 'edge') return { id: uid(), type: o.type, target: 'edge', r, items: edgeItems(s.items) };
+  if (o.type === 'chamfer') return { id: uid(), type: 'chamfer', target: 'vertex', r, items: s.items.map(v => ({ v: v.p.toArray() })) };
+  return { id: uid(), type: 'fillet', target: 'edge', r, items: edgeItems([...new Set(s.items.flatMap(v => v.edges))]) };
+}
+let subRAF = 0;
+function updateSubPreview() {
+  if (subRAF) return; subRAF = requestAnimationFrame(() => {
+    subRAF = 0; const s = S.subSel; if (!s || !s.body.parent) return;
+    try { const b = s.body; const base = b.userData.base || MD.bodyGeom(b); MD.showGeometry(b, FT.applyFeatures(base, [...(b.userData.features || []), subFeature()])); }
+    catch (e) { console.warn(e); MD.restoreGeometry(s.body); }
+    vp.needs = true;
+  });
+}
+function setFeatures(b, feats) {
+  if (!b.userData.base) b.userData.base = MD.bodyGeom(b);
+  const base = b.userData.base;
+  if (!feats.length) { MD.setBodyGeometry(b, base); return; }
+  const g = FT.applyFeatures(base, feats); MD.setBodyGeometry(b, g, true); b.userData.features = feats; b.userData.base = base;
+  if (g.userData.missing) toast(`${g.userData.missing} lati non più presenti nel solido di base`, 2500);
+}
+async function applySub() {
+  const s = S.subSel; if (!s) return;
+  await busy(async () => { const b = s.body; const f = subFeature(); setFeatures(b, [...(b.userData.features || []), f]); S.subSel = null; commit(f.type === 'fillet' ? 'Raccordo' : 'Smusso'); });
+}
+function previewFeatures(b, feats) { try { MD.showGeometry(b, feats.length ? FT.applyFeatures(b.userData.base || MD.bodyGeom(b), feats) : (b.userData.base || MD.bodyGeom(b))); vp.needs = true; } catch (e) { console.warn(e); } }
+function paintSub() {
+  if (S.tool !== 'select' || S.selMode === 'object') return;
+  const draw = (sel, col, w) => {
+    if (!sel) return; const M = sel.body.matrixWorld;
+    for (const it of sel.items) {
+      if (sel.kind === 'edge') { octx.strokeStyle = col; octx.lineWidth = w; octx.lineCap = 'round'; octx.beginPath(); it.pts.forEach((q, i) => { const s = vp.project(q.clone().applyMatrix4(M)); i ? octx.lineTo(s[0], s[1]) : octx.moveTo(s[0], s[1]); }); octx.stroke(); }
+      else { const s = vp.project(it.p.clone().applyMatrix4(M)); octx.fillStyle = col; octx.strokeStyle = '#fff'; octx.lineWidth = 2; octx.beginPath(); octx.arc(s[0], s[1], w + 3, 0, 7); octx.fill(); octx.stroke(); }
+    }
+  };
+  if (S.subHover) draw({ body: S.subHover.body, kind: S.subHover.kind, items: [S.subHover.item] }, 'rgba(47,111,237,.65)', 4);
+  draw(S.subSel, '#ff7a1a', 4.5);
 }
 function arraySel(kind, n, val, axis) {
   const out = [];
@@ -775,7 +975,7 @@ function scaleSelTo(dim, val) {
   for (const o of S.sel) {
     o.updateWorldMatrix(true, true);
     if (kindOf(o) === 'body') { const g = MD.worldGeometry(o); g.applyMatrix4(T); root.attach(o); o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1); MD.setBodyGeometry(o, g); }
-    else if (kindOf(o) === 'sketch') { if (S.uniform) { const pl = sketchPlane(o); o.userData.plane = new Plane(pl.origin.clone().applyMatrix4(T), pl.normal, pl.xAxis).toJSON(); o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1); for (const c of o.userData.curves) { if (c.c) { c.c = c.c.map(x => x * k); c.r *= k; } if (c.p) c.p = c.p.map(p => [p[0] * k, p[1] * k]); if (c.r && Array.isArray(c.r)) c.r = c.r.map(x => x * k); } rebuildSketch(o); } }
+    else if (kindOf(o) === 'sketch') { if (S.uniform) { const pl = sketchPlane(o); o.userData.plane = new Plane(pl.origin.clone().applyMatrix4(T), pl.normal, pl.xAxis).toJSON(); o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1); for (const c of o.userData.curves) { if (c.c) { c.c = c.c.map(x => x * k); c.r *= k; } if (c.p) c.p = c.p.map(p => [p[0] * k, p[1] * k]); for (const hk of ['hi', 'ho']) if (c[hk]) c[hk] = c[hk].map(q => q && [q[0] * k, q[1] * k]); if (c.r && Array.isArray(c.r)) c.r = c.r.map(x => x * k); } rebuildSketch(o); } }
     else { const w = T.clone().multiply(o.matrixWorld); o.parent.matrixWorld.clone().invert().multiply(w).decompose(o.position, o.quaternion, o.scale); }
   }
   placePivot(); commit('Dimensioni');
@@ -847,6 +1047,7 @@ async function importFile(f) {
 async function exportAs(fmt) {
   let src = bodiesIn(S.sel); if (!src.length) src = bodiesIn(root.children.filter(c => kindOf(c)));
   if (!src.length) { toast('Nessun corpo da esportare'); return; }
+  src = [...src, ...mirroredExtras(src)];
   const name = 'sagoma-' + new Date().toISOString().slice(0, 10);
   await busy(async () => {
     const bodies = IO.bodyList(src);
@@ -870,7 +1071,7 @@ let toastT = 0;
 function toast(msg, ms = 1800) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 
 const TOOLBAR = [
-  ['select', 'Seleziona'], ['pen', 'Matita smart'], ['line', 'Linea'], ['rect', 'Rettangolo'], ['circle', 'Cerchio'], ['poly', 'Poligono'], ['edit', 'Modifica curve'], ['erase', 'Gomma'],
+  ['select', 'Seleziona'], ['pen', 'Matita smart'], ['bez', 'Curva Bézier'], ['line', 'Linea'], ['rect', 'Rettangolo'], ['circle', 'Cerchio'], ['poly', 'Poligono'], ['edit', 'Modifica curve'], ['erase', 'Gomma'],
   '-', ['extrude', 'Estrudi / Push-pull'], ['revolve', 'Rivoluzione'], ['prim', 'Primitive'],
 ];
 function buildToolbar() {
@@ -884,6 +1085,8 @@ function buildToolbar() {
 function setTool(t) {
   if (S.tool === t) return;
   tool()?.cancel?.(); S.stroke = null;
+  if (S.bz) TOOLS.bez.finish();
+  if (t !== 'select' && S.subSel) clearSub();
   if (t !== 'edit' && S.edit) setEdit(null);
   if (t !== 'extrude' && S.ext) { const sk = S.ext.sketch; S.ext = null; if (sk) rebuildSketch(sk); }
   if (t !== 'revolve' && S.rev) { const sk = S.rev.sketch; S.rev = null; rebuildSketch(sk); }
@@ -902,6 +1105,9 @@ function refresh() {
   document.querySelectorAll('#tools .t').forEach(b => b.classList.toggle('on', b.dataset.tool === S.tool));
   $('#bUndo').disabled = H.idx <= 0; $('#bRedo').disabled = H.idx >= H.stack.length - 1;
   document.querySelectorAll('[data-plane]').forEach(b => b.classList.toggle('on', b.dataset.plane === S.workPlane));
+  $('#selPill').style.display = S.tool === 'select' ? '' : 'none'; $('#planePill').style.display = S.tool === 'select' ? 'none' : '';
+  document.querySelectorAll('[data-sel]').forEach(b => b.classList.toggle('on', b.dataset.sel === S.selMode));
+  vp.needs = true;
   $('#hint').textContent = tool()?.hint || ''; $('#hint').style.opacity = S.hintsOff ? 0 : 1;
   renderCtx(); renderOutliner(); drawOverlay();
 }
@@ -914,7 +1120,11 @@ function updateCtxFields() {
 const seg = (id, opts, cur) => `<div class="seg" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}" class="${v === cur ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const field = (id, label, val, extra = '') => `<div class="row"><label>${label}</label><input class="num" id="${id}" inputmode="decimal" value="${val}" ${extra}></div>`;
 function bindSeg(id, fn) { const el = $('#' + id); if (!el) return; el.querySelectorAll('button').forEach(b => b.onclick = () => fn(b.dataset.v)); }
-function bindNum(id, fn) { const el = $('#' + id); if (!el) return; const go = () => { const v = num(el.value); if (Number.isFinite(v)) fn(v); }; el.onchange = go; el.onkeydown = e => { if (e.key === 'Enter') { el.blur(); } }; }
+function bindNum(id, fn, live = null) {
+  const el = $('#' + id); if (!el) return; const go = () => { const v = num(el.value); if (Number.isFinite(v)) fn(v); }; el.onchange = go; el.onkeydown = e => { if (e.key === 'Enter') { el.blur(); } };
+  if (live) { let t = 0; el.oninput = () => { clearTimeout(t); t = setTimeout(() => { const v = num(el.value); if (Number.isFinite(v)) live(v); }, 180); }; }
+}
+const slider = (id, min, max, step, val) => `<input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">`;
 
 function renderCtx() {
   const el = $('#ctx'); let h = '';
@@ -927,14 +1137,16 @@ function renderCtx() {
     h += `<div class="row" style="color:var(--mute);font-size:12px">Risultato: <b id="opRes" style="color:var(--ink)">${OPNAME[op]}</b></div>`;
     h += `<label class="chk"><input type="checkbox" id="cSym" ${e.sym ? 'checked' : ''}> Simmetrica</label>`;
     h += `<label class="chk"><input type="checkbox" id="cThr" ${e.through ? 'checked' : ''}> Attraverso tutto</label>`;
-    h += field('fBev', 'Smusso bordi (mm)', f1(e.bevel));
+    h += field('fBev', 'Smusso bordi (mm)', f1(e.bevel)) + slider('rBev', 0, Math.max(1, Math.round(Math.abs(e.dist) / 2 * 10) / 10 || 10), 0.1, e.bevel);
     h += `<div class="grid g2" style="margin-top:10px"><button class="btn" id="bExtX">Annulla</button><button class="btn pri" id="bExtOk">Applica</button></div>`;
     el.innerHTML = h; el.classList.add('show');
-    bindNum('fDist', v => { e.dist = v; updatePreview(); updateCtxFields(); drawOverlay(); });
+    bindNum('fDist', v => { e.dist = v; updatePreview(); updateCtxFields(); drawOverlay(); }, v => { e.dist = v; updatePreview(); updateCtxFields(); drawOverlay(); });
     bindSeg('sMode', v => { e.mode = v; updatePreview(); renderCtx(); });
     $('#cSym').onchange = ev => { e.sym = ev.target.checked; updatePreview(); };
     $('#cThr').onchange = ev => { e.through = ev.target.checked; updatePreview(); };
-    bindNum('fBev', v => { e.bevel = Math.max(0, v); updatePreview(); });
+    const setBev = v => { e.bevel = Math.max(0, v); $('#rBev').value = e.bevel; updatePreview(); };
+    bindNum('fBev', setBev, setBev);
+    $('#rBev').oninput = ev => { e.bevel = +ev.target.value; $('#fBev').value = f1(e.bevel); updatePreview(); };
     $('#bExtOk').onclick = applyExtrude; $('#bExtX').onclick = $('#ctxX').onclick = () => { const sk = e.sketch; S.ext = null; clearPreview(); if (sk) rebuildSketch(sk); refresh(); };
     return;
   }
@@ -953,6 +1165,37 @@ function renderCtx() {
     $('#bRevOk').onclick = applyRevolve; $('#bRevX').onclick = $('#ctxX').onclick = () => { const sk = r.sketch; S.rev = null; clearPreview(); rebuildSketch(sk); refresh(); };
     return;
   }
+  if (S.tool === 'bez') {
+    const b = S.bz;
+    h += `<h3>${ICON.bez} Curva Bézier</h3><div style="font-size:12.5px;color:var(--mute);line-height:1.45">Tocco = nodo a spigolo (tratto dritto)<br>Tocca e trascina = nodo curvo simmetrico<br>Tocca il primo nodo per chiudere</div>`;
+    if (b) h += `<div class="row" style="font-size:12px;color:var(--mute)">${b.c.p.length} nodi</div><div class="grid" style="margin-top:8px"><button class="btn" id="bzUndo">${ICON.trash}Ultimo</button><button class="btn" id="bzClose">${ICON.loop}Chiudi</button><button class="btn pri" id="bzDone">Fine</button></div>`;
+    el.innerHTML = h; el.classList.add('show');
+    if (b) {
+      $('#bzDone').onclick = () => TOOLS.bez.finish();
+      $('#bzClose').onclick = () => { if (b.c.p.length < 3) return toast('Servono almeno 3 nodi'); b.c.closed = true; TOOLS.bez.finish(); };
+      $('#bzUndo').onclick = () => { if (b.c.p.length <= 1) { S.bz = null; } else SK.bezDelete(b.c, b.c.p.length - 1); refresh(); };
+    }
+    return;
+  }
+  if (S.tool === 'select' && S.subSel) {
+    const sb = S.subSel, o = S.subOps[sb.kind]; const isE = sb.kind === 'edge'; const n = sb.items.length;
+    const lens = isE ? sb.items.map(e => e.pts.reduce((a, q, i) => i ? a + q.distanceTo(e.pts[i - 1]) : 0, 0)) : sb.items.flatMap(v => v.edges.map(e => e.pts[0].distanceTo(e.pts[e.pts.length - 1])));
+    const maxR = Math.max(0.5, Math.round(Math.min(...lens) * (isE ? 0.5 : 0.45) * 10) / 10);
+    if (!o.r || o.r > maxR) o.r = Math.min(2, maxR);
+    h += `<h3>${ICON[isE ? 'edge' : 'vertex']} ${n} ${isE ? (n > 1 ? 'lati' : 'lato') : (n > 1 ? 'vertici' : 'vertice')} · ${sb.body.userData.name} ${close}</h3>`;
+    if (isE && n === 1) h += `<div class="row" style="font-size:12px;color:var(--mute);margin-top:-4px">Lunghezza ${f1(lens[0])} mm${sb.items[0].straight ? '' : ' · bordo curvo'}</div>`;
+    h += seg('sSubT', isE ? [['fillet', 'Raccordo'], ['chamfer', 'Smusso']] : [['chamfer', 'Smussa angolo'], ['fillet', 'Raccorda lati']], o.type);
+    h += field('fSubR', o.type === 'fillet' ? 'Raggio (mm)' : 'Distanza (mm)', f1(o.r)) + slider('rSubR', 0.1, maxR, 0.1, o.r);
+    h += `<div style="font-size:11.5px;color:var(--mute);margin:6px 2px">Tocca altri ${isE ? 'lati' : 'vertici'} dello stesso corpo per aggiungerli. Il valore resta modificabile dopo, dal pannello del corpo.</div>`;
+    h += `<div class="grid g2" style="margin-top:8px"><button class="btn" id="bSubX">Annulla</button><button class="btn pri" id="bSubOk">Applica</button></div>`;
+    el.innerHTML = h; el.classList.add('show');
+    bindSeg('sSubT', v => { o.type = v; updateSubPreview(); renderCtx(); });
+    const setR = v => { o.r = Math.max(0.05, v); $('#rSubR').value = o.r; updateSubPreview(); };
+    bindNum('fSubR', setR, setR);
+    $('#rSubR').oninput = ev => { o.r = +ev.target.value; $('#fSubR').value = f1(o.r); updateSubPreview(); };
+    $('#bSubOk').onclick = applySub; $('#bSubX').onclick = $('#ctxX').onclick = () => { clearSub(); refresh(); };
+    return;
+  }
   if (S.tool === 'edit' && editCurve()) {
     const c = editCurve(); const info = SK.curveInfo(c);
     h += `<h3>${ICON.edit} ${info.kind} ${close}</h3>`;
@@ -964,10 +1207,17 @@ function renderCtx() {
       if (hi !== null && hi !== undefined) h += field('fc_fil', `Raggio angolo ${hi + 1} (mm)`, f1(c.r?.[hi] || 0));
       h += field('fc_fall', 'Raggio tutti gli angoli', f1(Math.max(0, ...(c.r || [0]))));
     }
+    if (c.t === 'bez') {
+      const hi = S.edit.hi; h += `<div class="sec">Nodo ${hi != null ? hi + 1 : '—'}</div>`;
+      if (hi != null && c.p[hi]) h += seg('sNode', [['corner', 'Spigolo'], ['sym', 'Simmetrico'], ['aligned', 'Allineato'], ['free', 'Libero']], c.m[hi]);
+      else h += `<div style="font-size:12px;color:var(--mute)">Tocca un nodo per sceglierne il tipo. Tocca la curva per aggiungerne uno.</div>`;
+      h += `<div class="grid g2" style="margin-top:6px"><button class="btn" id="bzAllC">${ICON.simplify}Tutti spigoli</button><button class="btn" id="bzAllS">${ICON.spline}Tutti morbidi</button></div>`;
+    }
     h += `<div class="sec">Curva</div><div class="grid">`;
+    if (c.t !== 'bez' && c.kind !== 'rect') h += `<button class="btn" id="bcBez">${ICON.bez}Bézier</button>`;
     if (c.t !== 'circle') h += `<button class="btn" id="bcClose">${ICON.loop}${c.closed ? 'Apri' : 'Chiudi'}</button>`;
-    if (c.t !== 'circle' && c.kind !== 'rect') h += `<button class="btn" id="bcConv">${ICON.spline}${c.t === 'spline' ? 'Spigoli' : 'Morbida'}</button>`;
-    if (c.t !== 'circle' && c.p.length > 6) h += `<button class="btn" id="bcSimp">${ICON.simplify}Semplifica</button>`;
+    if (c.t !== 'circle' && c.t !== 'bez' && c.kind !== 'rect') h += `<button class="btn" id="bcConv">${ICON.spline}${c.t === 'spline' ? 'Spigoli' : 'Morbida'}</button>`;
+    if (c.t !== 'circle' && c.t !== 'bez' && c.p.length > 6) h += `<button class="btn" id="bcSimp">${ICON.simplify}Semplifica</button>`;
     h += `<button class="btn" id="bcCons">${ICON.dash}${c.construction ? 'Normale' : 'Costruz.'}</button>`;
     h += `<button class="btn dan" id="bcDel">${ICON.trash}Elimina</button></div>`;
     el.innerHTML = h; el.classList.add('show');
@@ -982,6 +1232,12 @@ function renderCtx() {
     if ($('#bcConv')) $('#bcConv').onclick = () => { c.t = c.t === 'spline' ? 'poly' : 'spline'; if (c.t === 'poly') c.r = c.p.map(() => 0); upd('Converti'); };
     if ($('#bcSimp')) $('#bcSimp').onclick = () => { const b = SK.curveBBox(c); let p = SK.rdp(c.closed ? [...c.p, c.p[0]] : c.p, b.diag * 0.01); if (c.closed) p.pop(); if (p.length >= (c.closed ? 3 : 2)) { c.p = p.map(q => q.slice()); c.r = c.p.map(() => 0); if (c.t === 'poly' && c.p.length > 3) c.t = 'spline'; upd('Semplifica'); } };
     $('#bcCons').onclick = () => { c.construction = !c.construction; upd('Costruzione'); };
+    bindSeg('sNode', v => { SK.bezSetMode(c, S.edit.hi, v); upd('Tipo nodo'); });
+    if ($('#bzAllC')) { $('#bzAllC').onclick = () => { c.p.forEach((_, i) => SK.bezSetMode(c, i, 'corner')); upd('Spigoli'); }; $('#bzAllS').onclick = () => { c.p.forEach((_, i) => SK.bezSetMode(c, i, 'sym')); upd('Morbidi'); }; }
+    if ($('#bcBez')) $('#bcBez').onclick = () => {
+      if (c.r && c.r.some(x => x > 0)) toast('I raccordi dello schizzo vengono rimossi nella conversione', 2200);
+      const nb = SK.toBezier(c); const arr = sk.userData.curves; arr[arr.indexOf(c)] = nb; S.edit.hi = null; upd('Converti in Bézier');
+    };
     $('#bcDel').onclick = () => { sk.userData.curves = sk.userData.curves.filter(x => x !== c); S.edit = null; if (!sk.userData.curves.length) root.remove(sk); else rebuildSketch(sk); commit('Elimina curva'); };
     $('#ctxX').onclick = () => setEdit(null);
     return;
@@ -1012,6 +1268,20 @@ function renderCtx() {
       ${kindOf(o) === 'sketch' && S.sel.length === 1 ? `<button class="btn" id="bToExt">${ICON.extrude}Estrudi</button>` : ''}
     </div>`;
     h += `<div id="subPanel"></div>`;
+    if (S.sel.length === 1 && o.userData.mirror) {
+      const m = o.userData.mirror;
+      h += `<div class="sec">Specchio attivo</div>` + seg('sMirAx', [['x', 'Asse X'], ['y', 'Asse Y'], ['z', 'Asse Z']], m.axis);
+      h += `<label class="chk"><input type="checkbox" id="cMirMerge" ${m.merge ? 'checked' : ''}> Unisci all'originale quando applichi</label>`;
+      h += `<div class="grid g2"><button class="btn" id="bMirDel">${ICON.x}Rimuovi</button><button class="btn pri" id="bMirOk">Applica specchio</button></div>`;
+    }
+    const fb = S.sel.length === 1 && kindOf(o) === 'body' ? o.userData.features || [] : [];
+    if (fb.length) {
+      h += `<div class="sec">Raccordi e smussi</div>`;
+      fb.forEach((f, i) => {
+        const n = f.items.length; const what = f.target === 'vertex' ? `${n} vert.` : `${n} ${n > 1 ? 'lati' : 'lato'}`;
+        h += `<div class="row"><label>${f.type === 'fillet' ? 'Raccordo' : 'Smusso'} · ${what}</label><input class="num" style="width:78px" id="ff_${i}" inputmode="decimal" value="${f1(f.r)}"><button class="btn dan" style="min-height:40px;width:40px" data-fdel="${i}">${ICON.x}</button></div>`;
+      });
+    }
     if (kindOf(o) === 'ref' && S.sel.length === 1) h += `<div class="sec">Opacità</div><input type="range" id="rOp" min="0.05" max="1" step="0.05" value="${o.userData.opacity}">`;
     if (nb) h += `<div class="sec">Colore</div><div class="sw">${COLORS.map(c => `<button data-c="${c}" style="background:${c}" class="${bodiesIn(S.sel)[0]?.userData.color === c ? 'on' : ''}"></button>`).join('')}</div>`;
     h += `<div class="grid g2" style="margin-top:12px"><button class="btn" id="bHide">${ICON.eyeoff}Nascondi</button><button class="btn dan" id="bDel">${ICON.trash}Elimina</button></div>`;
@@ -1032,6 +1302,17 @@ function renderCtx() {
     $('#cMulti').onchange = e => { S.multi = e.target.checked; };
     $('#ctxX').onclick = () => setSelection([]);
     if (S.sub) subPanel(S.sub, true);
+    if (o.userData.mirror && $('#sMirAx')) {
+      bindSeg('sMirAx', v => { o.userData.mirror.axis = v; commit('Asse specchio'); });
+      $('#cMirMerge').onchange = e => { o.userData.mirror.merge = e.target.checked; commit('Specchio'); };
+      $('#bMirDel').onclick = () => { delete o.userData.mirror; commit('Rimuovi specchio'); };
+      $('#bMirOk').onclick = () => applyMirror(o);
+    }
+    fb.forEach((f, i) => {
+      const live = v => previewFeatures(o, fb.map((g, j) => j === i ? { ...g, r: Math.max(0.05, v) } : g));
+      bindNum('ff_' + i, v => busy(async () => { setFeatures(o, fb.map((g, j) => j === i ? { ...g, r: Math.max(0.05, v) } : g)); commit('Modifica raccordo'); }), live);
+    });
+    el.querySelectorAll('[data-fdel]').forEach(b => b.onclick = () => busy(async () => { const i = +b.dataset.fdel; setFeatures(o, fb.filter((_, j) => j !== i)); commit('Rimuovi raccordo'); }));
     return;
   }
   el.classList.remove('show'); el.innerHTML = '';
@@ -1040,7 +1321,7 @@ function subPanel(kind, keep) {
   S.sub = (!keep && S.sub === kind) ? null : kind; const el = $('#subPanel'); if (!el) return; if (!S.sub) { el.innerHTML = ''; return; }
   let h = '';
   if (kind === 'mirror') {
-    h = `<div class="sec">Specchia (crea copia)</div>` + seg('sMirAbout', [['origin', 'Su origine'], ['center', 'Su centro']], S.mirAbout || 'origin') + `<div class="grid" style="margin-top:6px"><button class="btn" data-ax="x">Asse X</button><button class="btn" data-ax="y">Asse Y</button><button class="btn" data-ax="z">Asse Z</button></div>`;
+    h = `<div class="sec">Specchia (anteprima live)</div>` + seg('sMirAbout', [['origin', 'Su origine'], ['center', 'Su centro']], S.mirAbout || 'origin') + `<div class="grid" style="margin-top:6px"><button class="btn" data-ax="x">Asse X</button><button class="btn" data-ax="y">Asse Y</button><button class="btn" data-ax="z">Asse Z</button></div>`;
     el.innerHTML = h; bindSeg('sMirAbout', v => { S.mirAbout = v; subPanel('mirror', true); });
     el.querySelectorAll('[data-ax]').forEach(b => b.onclick = () => mirrorSel(b.dataset.ax, S.mirAbout || 'origin'));
   } else if (kind === 'array') {
@@ -1093,15 +1374,17 @@ function renderSettings() {
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sSnap" ${S.set.snap ? 'checked' : ''}> Snap attivo</label>
   <div style="padding:4px 10px 8px">${seg('sStep', [['0.5', '0,5'], ['1', '1'], ['5', '5'], ['10', '10']], String(S.set.step))}</div>
   <hr><div class="h">Vista</div>
+  <label class="chk" style="padding:0 10px"><input type="checkbox" id="sOrbit" ${S.set.orbitSel ? 'checked' : ''}> Ruota attorno alla selezione</label>
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sShadow" ${S.set.shadows ? 'checked' : ''}> Ombre</label>
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sHints" ${S.hintsOff ? '' : 'checked'}> Suggerimenti</label>
-  <div style="padding:6px 10px;color:var(--mute);font-size:11.5px">Unità: millimetri · Sagoma 1.0 · funziona offline</div>`;
+  <div style="padding:6px 10px;color:var(--mute);font-size:11.5px">Unità: millimetri · Sagoma 1.1 · funziona offline</div>`;
   const r = $('#bSet').getBoundingClientRect(); m.style.right = (innerWidth - r.right) + 'px'; m.style.left = 'auto'; m.style.top = (r.bottom + 8) + 'px';
   $('#sShapes').onchange = e => { S.set.shapes = e.target.checked; saveSettings(); };
   $('#sFinger').onchange = e => { S.set.finger = e.target.checked; saveSettings(); };
   $('#sHide').onchange = e => { S.set.hideSketch = e.target.checked; saveSettings(); };
   $('#sSnap').onchange = e => { S.set.snap = e.target.checked; saveSettings(); applySnap(); };
   bindSeg('sStep', v => { S.set.step = +v; saveSettings(); applySnap(); renderSettings(); m.classList.add('show'); });
+  $('#sOrbit').onchange = e => { S.set.orbitSel = e.target.checked; saveSettings(); };
   $('#sShadow').onchange = e => { S.set.shadows = e.target.checked; vp.dl.castShadow = e.target.checked; vp.needs = true; saveSettings(); };
   $('#sHints').onchange = e => { S.hintsOff = !e.target.checked; refresh(); };
 }
@@ -1118,13 +1401,29 @@ FLUSSO RAPIDO
 3. Seleziona più corpi per unire/sottrarre/intersecare
 4. Menu Sagoma → Esporta STL/OBJ/FBX/STEP/GLB
 
+SELEZIONE (strumento Seleziona)
+• Oggetto / Lati / Vertici nella barra in alto
+• Lati: tocca uno o più spigoli → Raccordo o Smusso con anteprima
+• Vertici: Smussa angolo o Raccorda i lati che vi convergono
+• I valori restano modificabili dal pannello del corpo
+
+CURVE BÉZIER (B)
+• Tocco = nodo a spigolo · tocca e trascina = nodo curvo
+• Modifica (M): tipo nodo Spigolo / Simmetrico / Allineato / Libero
+
 TASTIERA
 ⌘Z / ⇧⌘Z annulla/ripeti · Canc elimina · Invio applica · Esc annulla
-V seleziona · P matita · L linea · R rettangolo · C cerchio · E estrudi · M modifica`);
+V seleziona · P matita · B Bézier · L linea · R rettangolo · C cerchio · E estrudi · M modifica`);
 }
 
 // ---------- binding barra superiore ----------
 $('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
+document.querySelectorAll('[data-sel]').forEach(b => b.onclick = () => { S.selMode = b.dataset.sel; clearSub(); S.subHover = null; if (S.selMode !== 'object') setSelection([]); refresh(); toast({ object: 'Seleziona oggetti', edge: 'Tocca i lati da raccordare o smussare', vertex: 'Tocca i vertici da smussare' }[S.selMode]); });
+const VIEWS = [['solid', 'Solido'], ['wire+', 'Solido + wireframe'], ['wire', 'Wireframe'], ['xray', 'Raggi X']];
+$('#bShade').onclick = () => {
+  const i = (VIEWS.findIndex(v => v[0] === S.view) + 1) % VIEWS.length; S.view = VIEWS[i][0]; MD.setViewMode(S.view);
+  allOf('body').forEach(MD.applyView); $('#bShade').classList.toggle('on', S.view !== 'solid'); vp.needs = true; toast('Vista: ' + VIEWS[i][1]);
+};
 $('#bMenu').onclick = e => { e.stopPropagation(); const m = $('#mFile'); const on = m.classList.contains('show'); closeMenus(); if (!on) { const r = $('#bMenu').getBoundingClientRect(); m.style.left = r.left + 'px'; m.style.top = (r.bottom + 8) + 'px'; m.classList.add('show'); } };
 $('#bSet').onclick = e => { e.stopPropagation(); const m = $('#mSet'); const on = m.classList.contains('show'); closeMenus(); if (!on) { renderSettings(); m.classList.add('show'); } };
 $('#bOutl').onclick = () => { $('#outl').classList.toggle('show'); $('#bOutl').classList.toggle('on'); renderOutliner(); };
@@ -1151,9 +1450,9 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if ((e.metaKey || e.ctrlKey) && k === 'd') { e.preventDefault(); duplicateSel(); return; }
   if (k === 'delete' || k === 'backspace') { if (S.tool === 'edit' && S.edit?.hi != null) TOOLS.edit.deletePoint({ role: 'pt', i: S.edit.hi }); else deleteSel(); }
-  if (k === 'enter') { if (S.ext) applyExtrude(); else if (S.rev) applyRevolve(); }
-  if (k === 'escape') { if (S.ext || S.rev) { setTool('select'); } else setSelection([]); }
-  const map = { v: 'select', p: 'pen', l: 'line', r: 'rect', c: 'circle', e: 'extrude', m: 'edit', x: 'erase', g: 'revolve' };
+  if (k === 'enter') { if (S.bz) TOOLS.bez.finish(); else if (S.subSel) applySub(); else if (S.ext) applyExtrude(); else if (S.rev) applyRevolve(); }
+  if (k === 'escape') { if (S.bz) { S.bz = null; refresh(); } else if (S.subSel) { clearSub(); refresh(); } else if (S.ext || S.rev) { setTool('select'); } else setSelection([]); }
+  const map = { b: 'bez', v: 'select', p: 'pen', l: 'line', r: 'rect', c: 'circle', e: 'extrude', m: 'edit', x: 'erase', g: 'revolve' };
   if (!e.metaKey && !e.ctrlKey && map[k]) setTool(map[k]);
 });
 
