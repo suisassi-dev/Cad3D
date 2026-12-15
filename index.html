@@ -116,6 +116,11 @@ input[type=range]{width:100%;accent-color:var(--acc)}
       <button class="b" id="bRedo" title="Ripeti (tocco con 3 dita)"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     </div>
     <div class="sp"></div>
+    <div class="pill" id="selPill" style="display:none">
+      <button class="b on" data-sel="object" title="Seleziona oggetti">Oggetto</button>
+      <button class="b" data-sel="edge" title="Seleziona lati">Lati</button>
+      <button class="b" data-sel="vertex" title="Seleziona vertici">Vertici</button>
+    </div>
     <div class="pill" id="planePill">
       <span style="font-size:12px;color:var(--mute);padding:0 4px 0 8px">Piano</span>
       <button class="b on" data-plane="ground">Terra</button>
@@ -128,6 +133,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
       <button class="b" data-view="front">Fronte</button>
       <button class="b" data-view="right">Lato</button>
       <button class="b" id="bFit" title="Inquadra tutto"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="b" id="bShade" title="Solido / Wireframe / Raggi X"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9M4 16.5l8-4.5 8 4.5M12 3v9" opacity=".45"/></svg></button>
       <button class="b" id="bOrtho" title="Ortogonale/Prospettiva"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/><path d="M5 12h14M12 5v14" opacity=".5"/></svg></button>
     </div>
     <div class="pill">
