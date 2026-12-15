@@ -1,4 +1,4 @@
-// Sagoma — operazioni sui solidi: pulizia mesh, estrusione, rivoluzione, booleane, divisione, regioni planari
+// Cad3D — operazioni sui solidi: pulizia mesh, estrusione, rivoluzione, booleane, divisione, regioni planari
 import * as THREE from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
@@ -10,20 +10,34 @@ export const EPS = 1e-4;
 // Restituisce geometria indicizzata con solo 'position', vertici saldati, senza triangoli degeneri,
 // T-junction riparate e normali orientate verso l'esterno.
 export function cleanGeometry(geom, { repair = true, orient = true } = {}) {
+  // mesh indicizzata già chiusa (es. risultato manifold): nessuna saldatura/pulizia, solo orientamento
+  if (geom.index && closedIdx(geom.index.array)) {
+    const pos = Array.from(geom.attributes.position.array); const idx = Array.from(geom.index.array);
+    if (orient && signedVolume(pos, idx) < 0) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+    const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setIndex(compactIndex(out, idx));
+    out.computeBoundingBox(); out.computeBoundingSphere(); return out;
+  }
   let g = geom.index ? geom.toNonIndexed() : geom.clone();
   for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
   g.clearGroups();
   g = mergeVertices(g, EPS * 10);
   let pos = Array.from(g.attributes.position.array);
   let idx = Array.from(g.index.array);
-  idx = dropDegenerate(pos, idx);
-  if (repair) { idx = fixTJunctions(pos, idx); idx = dropDegenerate(pos, idx, 0); }
+  // una mesh già chiusa (es. risultato di manifold) non va "ripulita": togliere le schegge aprirebbe crepe
+  const closed0 = closedIdx(idx);
+  idx = dropDegenerate(pos, idx, closed0 ? 0 : EPS * 5);
+  if (repair && !closedIdx(idx)) { idx = fixTJunctions(pos, idx); idx = dropDegenerate(pos, idx, 0); }
   if (orient && signedVolume(pos, idx) < 0) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setIndex(compactIndex(out, idx));
   out.computeBoundingBox(); out.computeBoundingSphere();
   return out;
+}
+function closedIdx(ix) {
+  const cnt = new Map();
+  for (let i = 0; i < ix.length; i += 3) for (let k = 0; k < 3; k++) { const a = ix[i + k], b = ix[i + (k + 1) % 3]; const key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
+  if (!cnt.size) return false; for (const v of cnt.values()) if (v !== 2) return false; return true;
 }
 function compactIndex(g, idx) {
   // rimuove vertici inutilizzati
@@ -326,7 +340,7 @@ export function triNormal(pos, idx, t, out = new THREE.Vector3()) {
   return out.subVectors(b, a).cross(c.sub(a)).normalize();
 }
 // flood fill dei triangoli complanari connessi a partire da t0
-export function planarRegion(pos, idx, t0, he = adjacency(idx), angTol = 1e-3) {
+export function planarRegion(pos, idx, t0, he = adjacency(idx), angTol = 1e-3, distTol = EPS * 50) {
   const n0 = triNormal(pos, idx, t0); const p0 = new THREE.Vector3().fromArray(pos, idx[t0 * 3] * 3);
   const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n0, p0);
   const seen = new Set([t0]); const stack = [t0]; const n = new THREE.Vector3(); const v = new THREE.Vector3();
@@ -336,7 +350,7 @@ export function planarRegion(pos, idx, t0, he = adjacency(idx), angTol = 1e-3) {
       const a = idx[t * 3 + k], b = idx[t * 3 + (k + 1) % 3];
       const o = he.get(b + '_' + a); if (o === undefined || seen.has(o)) continue;
       triNormal(pos, idx, o, n); if (n.dot(n0) < 1 - angTol) continue;
-      let ok = true; for (let j = 0; j < 3; j++) if (Math.abs(pl.distanceToPoint(v.fromArray(pos, idx[o * 3 + j] * 3))) > EPS * 50) ok = false;
+      let ok = true; for (let j = 0; j < 3; j++) if (Math.abs(pl.distanceToPoint(v.fromArray(pos, idx[o * 3 + j] * 3))) > distTol) ok = false;
       if (!ok) continue;
       seen.add(o); stack.push(o);
     }
@@ -379,4 +393,26 @@ export function faceToSketchRegion(pos, idx, t0, PlaneClass) {
 
 export function bboxOf(objs) {
   const b = new THREE.Box3(); for (const o of objs) b.expandByObject(o); return b;
+}
+
+// preparazione per B-rep (STEP): unisce vertici coincidenti, toglie triangoli di area nulla, ripara giunti a T
+export function prepForBrep(geom) {
+  const p = geom.attributes.position.array; const ix = geom.index.array;
+  // unione per prossimità (< 2 µm, ben sopra l'arrotondamento a 1e-6 del file STEP)
+  const R = 2e-3, cell = R; const grid = new Map(); const remap = new Int32Array(p.length / 3);
+  const ck = (x, y, z) => x + ',' + y + ',' + z;
+  for (let i = 0; i < remap.length; i++) {
+    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2]; const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
+    let found = -1;
+    for (let a = -1; a <= 1 && found < 0; a++) for (let b = -1; b <= 1 && found < 0; b++) for (let c = -1; c <= 1 && found < 0; c++) {
+      const l = grid.get(ck(cx + a, cy + b, cz + c)); if (!l) continue;
+      for (const j of l) if (Math.hypot(p[j * 3] - x, p[j * 3 + 1] - y, p[j * 3 + 2] - z) < R) { found = j; break; }
+    }
+    if (found < 0) { found = i; const k = ck(cx, cy, cz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); }
+    remap[i] = found;
+  }
+  const pos = Array.from(p); let idx = Array.from(ix, i => remap[i]);
+  idx = dropDegenerate(pos, idx, 1e-6); idx = fixTJunctions(pos, idx); idx = dropDegenerate(pos, idx, 0);
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setIndex(compactIndex(out, idx));
+  return closedIdx(out.index.array) || !closedIdx(ix) ? out : geom;
 }

@@ -1,4 +1,4 @@
-// Sagoma — viewport 3D: renderer, camera orbitale touch, griglia, luci
+// Cad3D — viewport 3D: renderer, camera orbitale touch, griglia, luci
 import * as THREE from 'three';
 
 export class Viewport {

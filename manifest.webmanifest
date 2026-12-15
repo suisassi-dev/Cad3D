@@ -1,6 +1,6 @@
 {
-  "name": "Sagoma — CAD per iPad",
-  "short_name": "Sagoma",
+  "name": "Cad3D — CAD per iPad",
+  "short_name": "Cad3D",
   "description": "Modellazione 3D per design con Apple Pencil e touch, offline.",
   "start_url": "./index.html",
   "scope": "./",

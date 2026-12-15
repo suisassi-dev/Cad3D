@@ -1,14 +1,14 @@
-// Sagoma service worker — offline con aggiornamenti affidabili
+// Cad3D service worker — offline con aggiornamenti affidabili
 // - pagina e codice app: rete prima (con timeout), cache solo se offline
 // - altri file (wasm, worker PDF, icone): cache, riscaricati a ogni nuova versione
-const CACHE = 'sagoma-__VER__';
+const CACHE = 'cad3d-__VER__';
 const FILES = __FILES__;
 self.addEventListener('install', e => {
   // cache:'reload' salta la cache HTTP del browser (GitHub Pages: max-age 10 min)
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('sagoma-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith('sagoma-') || k.startsWith('cad3d-')) && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('message', e => { if (e.data === 'skipWaiting') self.skipWaiting(); });
 const fresh = req => /\/(index\.html)?$|\.html$|\/dist\/app\.js$|\.webmanifest$/.test(new URL(req.url).pathname) || req.mode === 'navigate';

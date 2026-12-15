@@ -1,4 +1,4 @@
-// Sagoma — dati di schizzo 2D: curve, tassellazione, riconoscimento forme, loop e regioni
+// Cad3D — dati di schizzo 2D: curve, tassellazione, riconoscimento forme, loop e regioni
 import * as THREE from 'three';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);

@@ -1,11 +1,11 @@
-// Sagoma — import / export
+// Cad3D — import / export
 import * as THREE from 'three';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { adjacency, planarRegion, boundaryLoops, cleanGeometry, worldGeometry } from './model.js';
+import { adjacency, planarRegion, boundaryLoops, cleanGeometry, worldGeometry, prepForBrep } from './model.js';
 
 // ---------- utilità ----------
 export function bodyList(meshes) {
@@ -16,7 +16,8 @@ export function planarFaces(pos, idx) {
   const he = adjacency(idx); const done = new Uint8Array(idx.length / 3); const faces = [];
   for (let t = 0; t < idx.length / 3; t++) {
     if (done[t]) continue;
-    const r = planarRegion(pos, idx, t, he);
+    // tolleranze strette: ogni vertice resta entro 0,2 µm dal piano della faccia (sotto la tolleranza STEP)
+    const r = planarRegion(pos, idx, t, he, 1e-4, 2e-4);
     const tris = r.tris.filter(x => !done[x]); for (const x of tris) done[x] = 1;
     faces.push({ normal: r.normal, tris, loops: boundaryLoops(idx, tris) });
   }
@@ -40,8 +41,8 @@ const fmt = x => { const r = Math.round(x * 1e5) / 1e5; return Object.is(r, -0) 
 const safe = s => (s || 'Corpo').replace(/[^\w\-]+/g, '_');
 
 // ---------- OBJ (mm, n-gon, materiali) ----------
-export function exportOBJ(bodies, name = 'sagoma') {
-  let obj = `# Sagoma — unità: millimetri\nmtllib ${name}.mtl\n`, mtl = '# Sagoma\n'; let off = 1; const usedMat = new Set();
+export function exportOBJ(bodies, name = 'cad3d') {
+  let obj = `# Cad3D — unità: millimetri\nmtllib ${name}.mtl\n`, mtl = '# Cad3D\n'; let off = 1; const usedMat = new Set();
   for (const b of bodies) {
     const pos = b.geom.attributes.position.array, idx = b.geom.index.array; const mat = 'mat_' + b.color.replace('#', '');
     obj += `o ${safe(b.name)}\n`;
@@ -203,7 +204,7 @@ export function exportFBX(bodies) {
       new FBXNode('Version', [P.i(1000)]), new FBXNode('Year', [P.i(1970)]), new FBXNode('Month', [P.i(1)]), new FBXNode('Day', [P.i(1)]),
       new FBXNode('Hour', [P.i(10)]), new FBXNode('Minute', [P.i(0)]), new FBXNode('Second', [P.i(0)]), new FBXNode('Millisecond', [P.i(0)]),
     ]),
-    new FBXNode('Creator', [P.s('Sagoma FBX writer')]),
+    new FBXNode('Creator', [P.s('Cad3D FBX writer')]),
   ]);
   const FILE_ID = new Uint8Array([0x28, 0xb3, 0x2a, 0xeb, 0xb6, 0x24, 0xcc, 0xc2, 0xbf, 0xc8, 0xb0, 0x2a, 0xa9, 0x2b, 0xfc, 0xf1]);
   const gs = new FBXNode('GlobalSettings', [], [
@@ -231,7 +232,7 @@ export function exportFBX(bodies) {
     header,
     new FBXNode('FileId', [P.r(FILE_ID)]),
     new FBXNode('CreationTime', [P.s('1970-01-01 10:00:00:000')]),
-    new FBXNode('Creator', [P.s('Sagoma FBX writer')]),
+    new FBXNode('Creator', [P.s('Cad3D FBX writer')]),
     gs,
     new FBXNode('Documents', [], [new FBXNode('Count', [P.i(1)]), new FBXNode('Document', [P.l(999999), P.s(''), P.s('Scene')], [
       new FBXNode('Properties70', []), new FBXNode('RootNode', [P.l(0)])])]),
@@ -243,7 +244,7 @@ export function exportFBX(bodies) {
 }
 
 // ---------- STEP AP214 (B-rep planare) ----------
-export function exportSTEP(bodies, name = 'sagoma') {
+export function exportSTEP(bodies, name = 'cad3d') {
   const L = []; let id = 0; const E = s => { L.push(`#${++id}=${s};`); return id; };
   const f = x => { const r = Math.round(x * 1e6) / 1e6; let s = String(Object.is(r, -0) ? 0 : r); if (!/[.eE]/.test(s)) s += '.'; return s; };
   const ac = E(`APPLICATION_CONTEXT('core data for automotive mechanical design processes')`);
@@ -258,13 +259,13 @@ export function exportSTEP(bodies, name = 'sagoma') {
   const lu = E(`(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))`);
   const au = E(`(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))`);
   const su = E(`(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())`);
-  const unc = E(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),#${lu},'distance_accuracy_value','confusion accuracy')`);
+  const unc = E(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-03),#${lu},'distance_accuracy_value','confusion accuracy')`);
   const ctx = E(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#${unc}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#${lu},#${au},#${su}))REPRESENTATION_CONTEXT('Context3D','3D'))`);
   const o0 = E(`CARTESIAN_POINT('',(0.,0.,0.))`); const z0 = E(`DIRECTION('',(0.,0.,1.))`); const x0 = E(`DIRECTION('',(1.,0.,0.))`);
   const ax0 = E(`AXIS2_PLACEMENT_3D('',#${o0},#${z0},#${x0})`);
   const solids = [], shells = [], styled = [];
   for (const b of bodies) {
-    const pos = b.geom.attributes.position.array, idx = b.geom.index.array;
+    const bg = prepForBrep(b.geom); const pos = bg.attributes.position.array, idx = bg.index.array;
     const vp = new Map(); const vert = i => {
       if (!vp.has(i)) { const p = E(`CARTESIAN_POINT('',(${f(pos[i * 3])},${f(pos[i * 3 + 1])},${f(pos[i * 3 + 2])}))`); vp.set(i, E(`VERTEX_POINT('',#${p})`)); }
       return vp.get(i);
@@ -282,11 +283,15 @@ export function exportSTEP(bodies, name = 'sagoma') {
       const e = edges.get(k); e.uses++; return { id: e.id, same: a === e.lo };
     };
     const faces = [];
+    const triArea = t => { const a = new THREE.Vector3().fromArray(pos, idx[t * 3] * 3), b = new THREE.Vector3().fromArray(pos, idx[t * 3 + 1] * 3), c = new THREE.Vector3().fromArray(pos, idx[t * 3 + 2] * 3); return b.sub(a).cross(c.sub(a)).length() / 2; };
     for (const fc of planarFaces(pos, idx)) {
       if (!fc.loops.length) continue;
       const areas = fc.loops.map(l => loopArea(pos, l, fc.normal));
       const outer = areas.indexOf(Math.max(...areas));
-      if (fc.loops.length > 1 && areas.filter(a => a > 0).length > 1) {
+      // contorni affidabili? nessun vertice ripetuto e area dei contorni = area dei triangoli
+      const tA = fc.tris.reduce((a, t) => a + triArea(t), 0); const lA = areas.reduce((a, x) => a + x, 0);
+      const pinched = fc.loops.some(l => new Set(l).size !== l.length) || new Set(fc.loops.flat()).size !== fc.loops.reduce((a, l) => a + l.length, 0);
+      if (pinched || Math.abs(tA - lA) > Math.max(1e-6, tA * 1e-4) || (fc.loops.length > 1 && areas.filter(a => a > 0).length > 1)) {
         // facce con più contorni esterni: emetti triangoli separati
         for (const t of fc.tris) faces.push(makeFace([[idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]]], 0, fc.normal));
         continue;
@@ -330,7 +335,7 @@ export function exportSTEP(bodies, name = 'sagoma') {
   }
   E(`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(${styled.map(x => '#' + x).join(',')}),#${ctx})`);
   const now = new Date().toISOString().slice(0, 19);
-  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Sagoma model'),'2;1');\nFILE_NAME('${safe(name)}.step','${now}',('Sagoma'),(''),'Sagoma','Sagoma','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n${L.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Cad3D model'),'2;1');\nFILE_NAME('${safe(name)}.step','${now}',('Cad3D'),(''),'Cad3D','Cad3D','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n${L.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
 }
 
 // ---------- import 3D ----------

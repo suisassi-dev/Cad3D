@@ -1,6 +1,6 @@
 {
-  "name": "sagoma",
-  "version": "1.1.1",
+  "name": "cad3d",
+  "version": "1.1.3",
   "description": "CAD minimale per iPad (Apple Pencil + touch), offline",
   "scripts": {
     "build": "node build.mjs",

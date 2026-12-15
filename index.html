@@ -6,12 +6,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Sagoma">
+<meta name="apple-mobile-web-app-title" content="Cad3D">
 <meta name="theme-color" content="#f6f7f9">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
-<title>Sagoma — CAD per iPad</title>
+<title>Cad3D — CAD per iPad</title>
 <style>
 :root{
   --bg:#f6f7f9; --panel:rgba(255,255,255,.92); --line:#dde1e6; --ink:#1d232b; --mute:#6b7480;
@@ -110,7 +110,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <div id="dims"></div>
 
   <div id="top">
-    <div class="pill"><button class="b brand" id="bMenu"><i></i>Sagoma<svg class="i" viewBox="0 0 24 24" style="width:16px"><path d="M6 9l6 6 6-6"/></svg></button></div>
+    <div class="pill"><button class="b brand" id="bMenu"><i></i>Cad3D<svg class="i" viewBox="0 0 24 24" style="width:16px"><path d="M6 9l6 6 6-6"/></svg></button></div>
     <div class="pill">
       <button class="b" id="bUndo" title="Annulla (tocco con 2 dita)"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
       <button class="b" id="bRedo" title="Ripeti (tocco con 3 dita)"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
@@ -152,7 +152,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <div class="menu" id="mFile">
     <div class="h">Progetto</div>
     <button data-act="new">Nuovo progetto</button>
-    <button data-act="open">Apri progetto (.sagoma)…</button>
+    <button data-act="open">Apri progetto (.cad3d)…</button>
     <button data-act="save">Salva progetto</button>
     <hr><div class="h">Importa</div>
     <button data-act="import">Importa SVG · PDF · OBJ · GLB · immagine…</button>
@@ -166,9 +166,9 @@ input[type=range]{width:100%;accent-color:var(--acc)}
     <button data-act="help">Gesti e scorciatoie</button>
   </div>
   <div class="menu" id="mSet"></div>
-  <input type="file" id="fileIn" style="display:none" accept=".svg,.pdf,.obj,.glb,.gltf,.png,.jpg,.jpeg,.sagoma,.json,image/svg+xml,application/pdf">
+  <input type="file" id="fileIn" style="display:none" accept=".svg,.pdf,.obj,.glb,.gltf,.png,.jpg,.jpeg,.cad3d,.sagoma,.json,image/svg+xml,application/pdf">
 </div>
-<script type="module" src="dist/app.js?v=mxotu4gq"></script>
+<script type="module" src="dist/app.js?v=mxp5isv1"></script>
 <script>
 if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', async () => {
   try {
@@ -178,7 +178,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
     setInterval(check, 30 * 60 * 1000);
     // nuova versione attivata: proponi di ricaricare (il lavoro è salvato in automatico)
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl) window.sagomaUpdateReady?.(); });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl) window.cad3dUpdateReady?.(); });
   } catch (e) {}
 });
 document.addEventListener('gesturestart', e => e.preventDefault());

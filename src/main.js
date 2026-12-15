@@ -1,4 +1,4 @@
-// Sagoma — CAD minimale per iPad (Apple Pencil + touch), offline
+// Cad3D — CAD minimale per iPad (Apple Pencil + touch), offline
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
@@ -148,7 +148,7 @@ function unb64(s, T) { const bin = atob(s); const u8 = new Uint8Array(bin.length
 const f32 = a => a instanceof Float32Array ? a : Float32Array.from(a), u32 = a => a instanceof Uint32Array ? a : Uint32Array.from(a);
 function packNode(n) { const o = { ...n }; if (n.k === 'body') { o.p = b64(f32(n.p)); o.i = b64(u32(n.i)); if (n.bp) { o.bp = b64(f32(n.bp)); o.bi = b64(u32(n.bi)); } } if (n.children) o.children = n.children.map(packNode); return o; }
 function unpackNode(n) { const o = { ...n }; if (n.k === 'body' && typeof n.p === 'string') { o.p = unb64(n.p, Float32Array); o.i = unb64(n.i, Uint32Array); if (n.bp) { o.bp = unb64(n.bp, Float32Array); o.bi = unb64(n.bi, Uint32Array); } } if (n.children) o.children = n.children.map(unpackNode); return o; }
-function projectJSON() { return JSON.stringify({ app: 'Sagoma', version: 1, units: 'mm', nodes: snapshot().map(packNode) }); }
+function projectJSON() { return JSON.stringify({ app: 'Cad3D', version: 1, units: 'mm', nodes: snapshot().map(packNode) }); }
 function loadProject(json) {
   const d = typeof json === 'string' ? JSON.parse(json) : json; if (!d.nodes) throw new Error('File non valido');
   restore(d.nodes.map(unpackNode)); H.stack = []; H.idx = -1; commit('Apri'); vp.setView('iso', sceneBox());
@@ -1039,7 +1039,7 @@ async function importFile(f) {
       const ref = makeRef(url, w, h, { name: base }); ref.matrix.copy(pl.matrix()).decompose(ref.position, ref.quaternion, ref.scale); ref.position.addScaledVector(pl.normal, -0.05); root.add(ref);
       setTool('select'); setSelection([ref]); toast('Immagine di riferimento: ridimensionala e ricalca con la Pencil');
     }
-    else if (ext === 'sagoma' || ext === 'json') { loadProject(await f.text()); toast('Progetto aperto'); return; }
+    else if (ext === 'cad3d' || ext === 'sagoma' || ext === 'json') { loadProject(await f.text()); toast('Progetto aperto'); return; }
     else throw new Error('Formato non supportato');
     commit('Importa'); vp.fit(sceneBox());
   });
@@ -1048,7 +1048,7 @@ async function exportAs(fmt) {
   let src = bodiesIn(S.sel); if (!src.length) src = bodiesIn(root.children.filter(c => kindOf(c)));
   if (!src.length) { toast('Nessun corpo da esportare'); return; }
   src = [...src, ...mirroredExtras(src)];
-  const name = 'sagoma-' + new Date().toISOString().slice(0, 10);
+  const name = 'cad3d-' + new Date().toISOString().slice(0, 10);
   await busy(async () => {
     const bodies = IO.bodyList(src);
     if (fmt === 'stl') await IO.saveFile(IO.exportSTL(bodies), name + '.stl', 'model/stl');
@@ -1378,7 +1378,7 @@ function renderSettings() {
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sShadow" ${S.set.shadows ? 'checked' : ''}> Ombre</label>
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sHints" ${S.hintsOff ? '' : 'checked'}> Suggerimenti</label>
   <div style="padding:6px 10px;color:var(--mute);font-size:11.5px">Unità: millimetri · funziona offline</div>
-  <div style="padding:0 10px 8px;color:var(--mute);font-size:11.5px">Sagoma ${__VERSION__} · build ${__BUILD__}</div>
+  <div style="padding:0 10px 8px;color:var(--mute);font-size:11.5px">Cad3D ${__VERSION__} · build ${__BUILD__}</div>
   <button id="sUpd" style="height:40px">Cerca aggiornamenti</button>`;
   const r = $('#bSet').getBoundingClientRect(); m.style.right = (innerWidth - r.right) + 'px'; m.style.left = 'auto'; m.style.top = (r.bottom + 8) + 'px';
   $('#sShapes').onchange = e => { S.set.shapes = e.target.checked; saveSettings(); };
@@ -1390,7 +1390,7 @@ function renderSettings() {
     closeMenus(); toast('Controllo aggiornamenti…');
     try {
       const r = await fetch('index.html', { cache: 'no-store' }); const t = await r.text(); const m = t.match(/app\.js\?v=([a-z0-9]+)/);
-      if (m && m[1] !== __BUILD__) { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); sagomaUpdateReady(); }
+      if (m && m[1] !== __BUILD__) { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); cad3dUpdateReady(); }
       else toast('Hai già l\'ultima versione (build ' + __BUILD__ + ')', 2500);
     } catch { toast('Nessuna connessione: impossibile controllare', 2500); }
   };
@@ -1409,7 +1409,7 @@ FLUSSO RAPIDO
 1. Matita smart: disegna una forma chiusa sul piano o su una faccia
 2. Estrudi: tocca la regione e trascina (verso l'interno = taglio)
 3. Seleziona più corpi per unire/sottrarre/intersecare
-4. Menu Sagoma → Esporta STL/OBJ/FBX/STEP/GLB
+4. Menu Cad3D → Esporta STL/OBJ/FBX/STEP/GLB
 
 SELEZIONE (strumento Seleziona)
 • Oggetto / Lati / Vertici nella barra in alto
@@ -1449,8 +1449,8 @@ document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu') &
 $('#mFile').addEventListener('click', async e => {
   const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return; closeMenus();
   if (a === 'new') { if (confirm('Nuovo progetto? Le modifiche non salvate su file andranno perse.')) { restore([]); H.stack = []; H.idx = -1; commit('Nuovo'); vp.setView('iso'); } }
-  if (a === 'open' || a === 'import') { fileIn.accept = a === 'open' ? '.sagoma,.json' : '.svg,.pdf,.obj,.glb,.gltf,.png,.jpg,.jpeg,image/svg+xml,application/pdf,image/*'; fileIn.click(); }
-  if (a === 'save') await IO.saveFile(projectJSON(), 'progetto-' + new Date().toISOString().slice(0, 10) + '.sagoma', 'application/json');
+  if (a === 'open' || a === 'import') { fileIn.accept = a === 'open' ? '.cad3d,.sagoma,.json' : '.svg,.pdf,.obj,.glb,.gltf,.png,.jpg,.jpeg,image/svg+xml,application/pdf,image/*'; fileIn.click(); }
+  if (a === 'save') await IO.saveFile(projectJSON(), 'progetto-' + new Date().toISOString().slice(0, 10) + '.cad3d', 'application/json');
   if (a.startsWith('exp-')) exportAs(a.slice(4));
   if (a === 'help') help();
 });
@@ -1478,10 +1478,10 @@ buildToolbar(); applySnap(); vp.dl.castShadow = S.set.shadows; sizeOverlay();
   if (!localStorage.getItem('sagoma.welcomed')) { localStorage.setItem('sagoma.welcomed', '1'); setTimeout(() => toast('Disegna con la Pencil · 1 dito ruota · 2 dita zoom/sposta', 4000), 600); }
 })();
 // avviso di nuova versione
-window.sagomaUpdateReady = () => {
+window.cad3dUpdateReady = () => {
   const t = $('#toast'); clearTimeout(toastT);
-  t.innerHTML = 'Nuova versione di Sagoma pronta <button id="tUpd" style="margin-left:10px;background:#fff;color:#1d232b;border-radius:8px;padding:6px 10px;font-weight:600">Ricarica</button>';
+  t.innerHTML = 'Nuova versione di Cad3D pronta <button id="tUpd" style="margin-left:10px;background:#fff;color:#1d232b;border-radius:8px;padding:6px 10px;font-weight:600">Ricarica</button>';
   t.style.pointerEvents = 'auto'; t.classList.add('show');
   $('#tUpd').onclick = async () => { try { await DB.put('autosave', projectJSON()); } catch {} location.reload(); };
 };
-window.sagoma = { S, vp, root, commit, undo, redo, TOOLS, setTool, setSelection, exportAs, importFile, IO, MD, SK, projectJSON, loadProject, pickAt };
+window.cad3d = window.sagoma = { S, vp, root, commit, undo, redo, TOOLS, setTool, setSelection, exportAs, importFile, IO, MD, SK, projectJSON, loadProject, pickAt };
