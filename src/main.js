@@ -1068,7 +1068,7 @@ async function exportAs(fmt) {
 const f1 = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
 const num = s => parseFloat(String(s).replace(',', '.'));
 let toastT = 0;
-function toast(msg, ms = 1800) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+function toast(msg, ms = 1800) { const t = $('#toast'); t.style.pointerEvents = 'none'; t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 
 const TOOLBAR = [
   ['select', 'Seleziona'], ['pen', 'Matita smart'], ['bez', 'Curva Bézier'], ['line', 'Linea'], ['rect', 'Rettangolo'], ['circle', 'Cerchio'], ['poly', 'Poligono'], ['edit', 'Modifica curve'], ['erase', 'Gomma'],
@@ -1377,13 +1377,23 @@ function renderSettings() {
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sOrbit" ${S.set.orbitSel ? 'checked' : ''}> Ruota attorno alla selezione</label>
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sShadow" ${S.set.shadows ? 'checked' : ''}> Ombre</label>
   <label class="chk" style="padding:0 10px"><input type="checkbox" id="sHints" ${S.hintsOff ? '' : 'checked'}> Suggerimenti</label>
-  <div style="padding:6px 10px;color:var(--mute);font-size:11.5px">Unità: millimetri · Sagoma 1.1 · funziona offline</div>`;
+  <div style="padding:6px 10px;color:var(--mute);font-size:11.5px">Unità: millimetri · funziona offline</div>
+  <div style="padding:0 10px 8px;color:var(--mute);font-size:11.5px">Sagoma ${__VERSION__} · build ${__BUILD__}</div>
+  <button id="sUpd" style="height:40px">Cerca aggiornamenti</button>`;
   const r = $('#bSet').getBoundingClientRect(); m.style.right = (innerWidth - r.right) + 'px'; m.style.left = 'auto'; m.style.top = (r.bottom + 8) + 'px';
   $('#sShapes').onchange = e => { S.set.shapes = e.target.checked; saveSettings(); };
   $('#sFinger').onchange = e => { S.set.finger = e.target.checked; saveSettings(); };
   $('#sHide').onchange = e => { S.set.hideSketch = e.target.checked; saveSettings(); };
   $('#sSnap').onchange = e => { S.set.snap = e.target.checked; saveSettings(); applySnap(); };
   bindSeg('sStep', v => { S.set.step = +v; saveSettings(); applySnap(); renderSettings(); m.classList.add('show'); });
+  $('#sUpd').onclick = async () => {
+    closeMenus(); toast('Controllo aggiornamenti…');
+    try {
+      const r = await fetch('index.html', { cache: 'no-store' }); const t = await r.text(); const m = t.match(/app\.js\?v=([a-z0-9]+)/);
+      if (m && m[1] !== __BUILD__) { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); sagomaUpdateReady(); }
+      else toast('Hai già l\'ultima versione (build ' + __BUILD__ + ')', 2500);
+    } catch { toast('Nessuna connessione: impossibile controllare', 2500); }
+  };
   $('#sOrbit').onchange = e => { S.set.orbitSel = e.target.checked; saveSettings(); };
   $('#sShadow').onchange = e => { S.set.shadows = e.target.checked; vp.dl.castShadow = e.target.checked; vp.needs = true; saveSettings(); };
   $('#sHints').onchange = e => { S.hintsOff = !e.target.checked; refresh(); };
@@ -1467,4 +1477,11 @@ buildToolbar(); applySnap(); vp.dl.castShadow = S.set.shadows; sizeOverlay();
   vp.setView('iso', sceneBox().isEmpty() ? null : sceneBox()); refresh();
   if (!localStorage.getItem('sagoma.welcomed')) { localStorage.setItem('sagoma.welcomed', '1'); setTimeout(() => toast('Disegna con la Pencil · 1 dito ruota · 2 dita zoom/sposta', 4000), 600); }
 })();
+// avviso di nuova versione
+window.sagomaUpdateReady = () => {
+  const t = $('#toast'); clearTimeout(toastT);
+  t.innerHTML = 'Nuova versione di Sagoma pronta <button id="tUpd" style="margin-left:10px;background:#fff;color:#1d232b;border-radius:8px;padding:6px 10px;font-weight:600">Ricarica</button>';
+  t.style.pointerEvents = 'auto'; t.classList.add('show');
+  $('#tUpd').onclick = async () => { try { await DB.put('autosave', projectJSON()); } catch {} location.reload(); };
+};
 window.sagoma = { S, vp, root, commit, undo, redo, TOOLS, setTool, setSelection, exportAs, importFile, IO, MD, SK, projectJSON, loadProject, pickAt };

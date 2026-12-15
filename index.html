@@ -168,9 +168,19 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <div class="menu" id="mSet"></div>
   <input type="file" id="fileIn" style="display:none" accept=".svg,.pdf,.obj,.glb,.gltf,.png,.jpg,.jpeg,.sagoma,.json,image/svg+xml,application/pdf">
 </div>
-<script type="module" src="dist/app.js"></script>
+<script type="module" src="dist/app.js?v=mxotu4gq"></script>
 <script>
-if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', async () => {
+  try {
+    const hadCtrl = !!navigator.serviceWorker.controller;
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+    // nuova versione attivata: proponi di ricaricare (il lavoro è salvato in automatico)
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl) window.sagomaUpdateReady?.(); });
+  } catch (e) {}
+});
 document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('dblclick', e => e.preventDefault());
 </script>
